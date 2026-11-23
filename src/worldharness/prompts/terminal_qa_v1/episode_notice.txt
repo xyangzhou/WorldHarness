@@ -1,0 +1,12 @@
+FINAL QA AFTER INTERACTION
+
+Complete the physical task using the available robot controls. The questions below will be answered in a separate, text-only request after your final DONE or after the interaction step budget is exhausted. Intermediate survey-completion commands do not end a multi-phase task.
+
+Your final QA request will include these same questions, the initial global overview, the frozen terminal observations, and every saved episode note in chronological order. Keep notes of observations, object identities, spatial relations, and changes that may help answer the questions. Distinguish observed facts from plans and uncertain interpretations.
+
+Answers written during interaction do not replace the final QA response. No further robot action is available during final QA.
+
+During interaction use answer=null. Include an optional note string in the final action JSON, at most 128 Unicode characters per decision; excess text is discarded. All saved notes are automatically supplied. No note tool call is needed; the next decision includes the save receipt.
+
+FINAL QA QUESTIONS
+{{questions_public_json}}

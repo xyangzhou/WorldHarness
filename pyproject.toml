@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "worldharness"
+version = "0.2.1"
+description = "A visual action interface for R1 in WorldLeague"
+requires-python = ">=3.10"
+dependencies = ["requests", "Pillow", "PyYAML", "numpy", "scipy", "pydantic>=2", "mcp>=2.3,<3"]
+
+[project.optional-dependencies]
+simulation = ["opencv-python-headless"]
+
+[project.scripts]
+worldharness = "worldharness.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+worldharness = ["prompts/**/*", "prompts/*", "defaults/*.json", "web/gumi/static/*", "agent/*.mjs"]

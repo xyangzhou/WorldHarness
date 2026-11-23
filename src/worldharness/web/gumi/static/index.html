@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WorldHarness Web Teleop</title>
+<style>
+  /* Light theme shared with the dual-arm UI (:8620). This is the
+     BUTTON UI: one arm, and every press EXECUTES IMMEDIATELY -- there is no queue and no
+     commit step (that model belongs to the dual UI, where a step is a synchronized pair). */
+  :root{
+    --ink:#16191d; --ink2:#464c54; --dim:#8b929b;
+    --line:#e5e8ec; --soft:#f7f9fb; --soft2:#eef1f5;
+    --ok:#4a7a38; --ok-bg:#eef5ea; --ok-line:#d6e6cd;
+    --hot:#c47c21; --hot-bg:#fdf4e8; --hot-line:#f0dcbe;
+    --bad:#a8413f; --bad-bg:#fdf5f5; --bad-line:#f0cfce;
+    --btn:#eef1f6; --btn-hover:#e2e7ee; --btn-line:#8695a7; --btn-line-hover:#6d7d90;
+    --mono:ui-monospace,"SF Mono","JetBrains Mono",Menlo,Consolas,monospace;
+    --kw:108px;   /* one key width, shared by every cluster so the columns line up */
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:#fff;color:var(--ink);
+    font-family:"Segoe UI",system-ui,-apple-system,Arial,"PingFang SC","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;min-height:100vh}
+  body:focus{outline:none}
+  button{font:inherit;cursor:pointer;color:inherit}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  #app{display:flex;flex-direction:column;gap:10px;min-height:100vh;padding:12px;
+    max-width:1700px;margin:0 auto}
+
+  /* Every band is its own rounded module on the white page. */
+
+  /* ---------- task bar ---------- */
+  /* Same shape as the dual UI's topbar: label, the task itself, right-aligned meta.
+     Retargeting mid-session stays, but folded behind EDIT so the bar reads as one line
+     instead of a form. The input replaces the task text in place -- no layout jump. */
+  #topbar{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:12px 16px;
+    border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+  #topbar .lb{font-size:11px;letter-spacing:.14em;color:var(--dim);text-transform:uppercase;
+    flex:0 0 auto}
+  #view-control{display:none;align-items:center;gap:6px;flex:0 0 auto}
+  #camera-view{font:inherit;font-size:13px;padding:5px 8px;border:1px solid var(--line);
+    border-radius:6px;background:#fff;color:var(--ink)}
+  #task-text{font-size:17px;font-weight:600;color:var(--ink);flex:1 1 auto;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #task-form{flex:1 1 auto;display:none;gap:6px;align-items:center}
+  #task-form.on{display:flex}
+  #task-input{flex:1 1 auto;min-width:0;background:#fff;color:var(--ink);
+    border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:15px;
+    font-family:inherit;font-weight:600}
+  #task-input:focus{outline:none;border-color:var(--hot)}
+  .tbtn{flex:0 0 auto;background:#fff;color:var(--ink2);border:1px solid var(--line);
+    border-radius:8px;padding:6px 13px;font-size:13px;font-weight:600}
+  .tbtn:hover{background:var(--soft2)}
+  .tbtn:disabled{opacity:.4;cursor:not-allowed}
+  #rec-pill{flex:0 0 auto;font-size:14px;font-weight:700;padding:5px 13px;border-radius:999px;
+    background:var(--soft2);color:var(--dim);border:1px solid var(--line);white-space:nowrap}
+  #rec-pill.rec{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+
+  /* ---------- camera views ---------- */
+  #views{flex:1 1 auto;display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:220px}
+  .view{position:relative;background:var(--soft2);border:1px solid var(--line);border-radius:12px;
+    overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:0}
+  .view img{width:100%;height:100%;object-fit:contain}
+  body.human-viewer #views{flex:0 0 auto;width:100%;max-width:1080px;align-self:center}
+  body.human-viewer #views.single{max-width:640px}
+  body.human-viewer #views[data-group="robot"]{max-width:860px}
+  body.human-viewer .view{aspect-ratio:1 / 1}
+  #viewer-info{display:none;padding:10px 16px;border:1px solid var(--line);border-radius:10px;
+    background:var(--soft);font-size:13px;color:var(--ink2);overflow-wrap:anywhere}
+  #depth-legend{margin-left:12px;color:var(--dim)}
+  #recording-files{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:6px}
+  #recording-files a{color:var(--ok);font-size:13px}
+  .view .tag{position:absolute;top:10px;left:10px;font-size:16px;font-weight:700;letter-spacing:.05em;
+    background:#fffffff2;border:1px solid var(--line);padding:5px 12px;border-radius:9px;color:var(--ink2)}
+
+  /* ---------- result line + banner ---------- */
+  #message{flex:0 0 auto;padding:13px 16px;border:1px solid var(--line);border-radius:12px;background:#fff;
+    font-family:var(--mono);font-size:16px;font-weight:600;white-space:nowrap;min-height:48px;
+    overflow:hidden;text-overflow:ellipsis;color:var(--ink)}
+  #message.err{background:var(--bad-bg);color:var(--bad);border-color:var(--bad-line)}
+  #message.good{background:var(--hot-bg);color:var(--hot);border-color:var(--hot-line)}
+  #banners{flex:0 0 auto;display:flex;flex-direction:column;gap:10px}
+  .banner{padding:11px 16px;font-size:15px;font-weight:700;display:none;border:1px solid;border-radius:12px}
+  .banner.on{display:block}
+  #banner-done{background:var(--ok-bg);color:var(--ok);border-color:var(--ok-line)}
+
+  /* ---------- control deck ---------- */
+  /* Keys are a FIXED width, so a cluster never stretches its buttons to fill the row --
+     a 300 px wide "FWD" is unreadable and unaimable. Each concern gets its own column:
+     directions (3-wide cross), lift, rotate; the recording column takes what is left. */
+  #deck{flex:0 0 auto;display:flex;align-items:stretch;gap:10px;flex-wrap:wrap}
+  .cluster{flex:0 0 auto;border:1px solid var(--line);border-radius:12px;padding:12px;background:#fff}
+  .cluster h3{margin:0 0 10px;font-size:12px;letter-spacing:.1em;font-weight:700;color:var(--ink2);
+    display:flex;justify-content:space-between;align-items:baseline;gap:10px;white-space:nowrap}
+  .cluster h3 .sub{font-size:11px;font-weight:600;color:var(--dim);letter-spacing:0}
+
+  /* WASD proper: FWD alone on top, LEFT/BACK/RIGHT underneath - nothing in the middle. */
+  .wasd{display:grid;grid-template-columns:repeat(3,var(--kw));gap:8px}
+  .stack{display:grid;grid-template-columns:var(--kw);gap:8px}
+
+  /* One neutral ground for every action key; the border carries the contrast.
+     .pressed stays LAST so a held key reads amber. */
+  .key{min-height:58px;border:1px solid var(--btn-line);border-radius:10px;background:var(--btn);
+    color:#232930;font-family:var(--mono);font-size:18px;font-weight:700;position:relative;
+    transition:.12s;user-select:none;-webkit-user-select:none;touch-action:none;
+    display:flex;align-items:center;justify-content:center}
+  .key:hover{background:var(--btn-hover);border-color:var(--btn-line-hover)}
+  .key:active{transform:translateY(1px)}
+  .key .kk{position:absolute;left:8px;bottom:5px;font-size:11px;font-weight:700;font-style:normal;
+    color:var(--btn-line-hover);letter-spacing:.04em}
+  .key.pressed{background:#fadfb8;border-color:var(--hot);color:#6f4310;
+    box-shadow:inset 0 0 0 1px #c47c2159}
+  .key.pressed .kk{color:#96631d}
+
+  /* ---------- recording column: gripper + start/stop ---------- */
+  /* Takes the width the fixed-size key clusters leave over, with a floor: at 1fr 1fr
+     the STOP label ("STOP & SAVE") needs ~150 px before it starts wrapping. */
+  #centre{flex:0 1 380px;min-width:330px;margin-left:auto;
+    display:flex;flex-direction:column;gap:10px}
+  #btn-grasp{flex:1 1 auto;min-height:112px;border-radius:12px;border:2px solid var(--btn-line);
+    background:var(--btn);color:#232930;font-size:20px;font-weight:800;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px}
+  #btn-grasp:hover{background:var(--btn-hover)}
+  #btn-grasp .sub{font-family:var(--mono);font-size:13px;font-weight:700;color:var(--ink2)}
+  #btn-grasp.closed{border-color:var(--hot);background:#fadfb8;color:#6f4310}
+  #btn-grasp.closed:hover{background:#f7d3a2}
+  #btn-grasp.closed .sub{color:#6f4310}
+  .recrow{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .recrow button{min-height:52px;padding:0 10px;border-radius:10px;border:1px solid var(--btn-line);
+    background:var(--btn);color:#232930;font-size:15px;font-weight:700;white-space:nowrap}
+  .recrow button:hover{background:var(--btn-hover);border-color:var(--btn-line-hover)}
+  #btn-start{color:#83322f}
+  #btn-start:hover{border-color:#cd7876;background:#fae3e2}
+  #btn-stop{border-color:#6ba153;color:#356426;background:#e3eeda}
+  #btn-stop:hover{background:#d6e6cb}
+  #btn-stop.disabled{border-color:var(--line);background:var(--soft2);color:var(--dim);cursor:not-allowed}
+  #btn-cancel{grid-column:1 / -1;min-height:40px;font-size:14px;font-weight:600;background:var(--btn);
+    border:1px solid var(--btn-line);border-radius:10px;color:#732624}
+  #btn-cancel:hover{border-color:#cd7876;background:#fae3e2}
+  #btn-cancel.confirm{border-color:#c06d6b;color:#732624;background:#f6d8d6}
+
+  /* ---------- command line ---------- */
+  /* The human face of /api/step: a whole sequence in one submit, same grammar an agent
+     posts ("w*3 a g" or "MV_FWD*3 GRASP"). Single tokens still go through /api/move. */
+  #cmdbar{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:10px 14px;
+    border:1px solid var(--line);border-radius:12px;background:var(--soft)}
+  #cmdbar .lb{font-size:11px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase;
+    flex:0 0 auto}
+  #cmd{flex:1 1 auto;min-width:0;background:#fff;color:var(--ink);border:1px solid var(--line);
+    border-radius:8px;padding:8px 10px;font-family:var(--mono);font-size:15px}
+  #cmd:focus{outline:none;border-color:var(--hot)}
+  #cmdbar .tbtn{padding:8px 16px}
+
+  /* ---------- status strip ---------- */
+  #status{flex:0 0 auto;display:flex;flex-wrap:wrap;gap:8px}
+  .st{display:flex;align-items:baseline;gap:7px;padding:7px 12px;border:1px solid var(--line);
+    border-radius:10px;background:var(--soft);font-size:13px;color:var(--dim)}
+  .st .lb{font-size:11px;letter-spacing:.12em;text-transform:uppercase}
+  .st b{font-family:var(--mono);font-size:14px;font-weight:700;color:var(--ink)}
+  .okmark{color:var(--ok)} .badmark{color:var(--dim)}
+
+  /* ---------- help overlay ---------- */
+  #help{position:fixed;inset:0;background:#16191d59;z-index:20;display:none;
+    align-items:center;justify-content:center;padding:24px}
+  #help.on{display:flex}
+  #help-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:22px 26px;
+    max-width:820px;max-height:100%;overflow:auto;box-shadow:0 24px 60px #16191d26}
+  #help h1{font-size:17px;margin:0 0 4px;letter-spacing:.04em}
+  #help p{font-size:13px;color:var(--ink2);margin:0 0 12px;line-height:1.6}
+  #help table{border-collapse:collapse;font-size:13px;width:100%}
+  #help td{padding:4px 12px 4px 0;vertical-align:top;color:var(--ink2)}
+  #help td.k{white-space:nowrap;width:1%}
+  #help h2{font-size:11px;letter-spacing:.12em;color:var(--dim);margin:16px 0 6px;font-weight:700}
+  #help code{font-family:var(--mono);color:#96631d}
+  kbd{background:var(--btn);color:#232930;border:1px solid var(--btn-line);border-bottom-width:2px;
+    border-radius:4px;padding:1px 6px;font-family:var(--mono);font-size:12px;font-weight:600}
+
+  @media(max-width:1100px){#centre{flex:1 1 100%;order:-1}
+    #views{grid-template-columns:1fr;min-height:0}}
+</style>
+</head>
+<body tabindex="-1" data-read-only="false" data-base-control="false" data-arm-control="false" data-gripper-control="false" data-rotation-control="false" data-human-viewer="false">
+<div id="app">
+
+  <div id="topbar">
+    <span class="lb">Task</span>
+    <span id="task-text">connecting…</span>
+    <form id="task-form">
+      <input id="task-input" type="text" placeholder="New task description" autocomplete="off"
+             spellcheck="false" aria-label="Task description">
+      <button class="tbtn" id="btn-task" type="submit">Set</button>
+    </form>
+    <button class="tbtn" id="btn-edit" type="button">Edit</button>
+    <label id="view-control"><span class="lb">View</span>
+      <select id="camera-view" aria-label="Camera view">
+        <option value="scene">Scene</option>
+        <option value="global">Global</option>
+        <option value="robot">Robot</option>
+      </select>
+    </label>
+    <span id="rec-pill">IDLE</span>
+  </div>
+
+  <div id="views">
+    <div class="view"><span class="tag">AGENT VIEW</span>
+      <img id="cam-agent" src="/stream/agentview" alt="Agentview live camera stream"></div>
+    <div class="view"><span class="tag">WRIST VIEW</span>
+      <img id="cam-wrist" src="/stream/wrist" alt="Wrist view live camera stream"></div>
+  </div>
+
+  <div id="viewer-info">
+    <span id="recording-settings"></span><span id="depth-legend"></span>
+    <div id="recording-detail"></div><div id="recording-files"></div>
+  </div>
+
+  <div id="message">ready — press START, then drive the arm; every press records and moves</div>
+  <div id="banners">
+    <div class="banner" id="banner-done">&#10003; TASK DONE — click STOP &amp; SAVE</div>
+  </div>
+
+  <div id="motion-settings" style="display:flex;gap:16px;flex-wrap:wrap;padding:12px 20px;align-items:center">
+  <label>Arm <select id="arm-select"><option value="left">LEFT</option><option value="right">RIGHT</option></select></label>
+  <label>Arm (cm) <input id="arm-distance" type="number" value="1" step="any" style="width:65px"></label>
+  <label>Base (cm) <input id="base-distance" type="number" value="5" step="any" style="width:65px"></label>
+  <label>Trunk (cm) <input id="trunk-distance" type="number" value="1" step="any" style="width:65px"></label>
+  <label>Rotation (°) <input id="motion-angle" type="number" value="5" step="any" style="width:65px"></label>
+  <span id="motion-hint"></span>
+</div>
+<div id="deck">
+    <div class="cluster" id="trunk-controls" style="display:none">
+      <h3><span>BODY HEIGHT</span><span class="sub" id="trunk-step-label">2 cm</span></h3>
+      <div class="wasd">
+        <button class="key move" id="trunk-up" data-token="TRUNK_UP">RAISE</button>
+        <span id="trunk-height-label">—</span>
+        <button class="key move" id="trunk-down" data-token="TRUNK_DOWN">LOWER</button>
+      </div>
+    </div>
+    <div class="cluster" id="base-controls" style="display:none">
+      <h3><span>BASE</span><span class="sub" id="base-step-label">25 cm / 15° · robot frame</span></h3>
+      <div class="wasd">
+        <button class="key move" id="base-turn-left" data-token="BASE_TURN_LEFT">TURN ↶<i class="kk">Q</i></button>
+        <button class="key move" id="base-forward" data-token="BASE_FWD">FWD<i class="kk">W</i></button>
+        <button class="key move" id="base-turn-right" data-token="BASE_TURN_RIGHT">TURN ↷<i class="kk">E</i></button>
+        <button class="key move" id="base-left" data-token="BASE_LEFT">LEFT<i class="kk">A</i></button>
+        <button class="key move" id="base-back" data-token="BASE_BACK">BACK<i class="kk">S</i></button>
+        <button class="key move" id="base-right" data-token="BASE_RIGHT">RIGHT<i class="kk">D</i></button>
+      </div>
+    </div>
+    <div class="cluster">
+      <h3><span id="arm-label">ARM</span><span class="sub" id="arm-step-label">2 cm · hold to repeat</span></h3>
+      <div class="wasd">
+        <span></span>
+        <button class="key move" id="key-w" data-token="MV_FWD">FWD<i class="kk">W</i></button>
+        <span></span>
+        <button class="key move" id="key-a" data-token="MV_LEFT">LEFT<i class="kk">A</i></button>
+        <button class="key move" id="key-s" data-token="MV_BACK">BACK<i class="kk">S</i></button>
+        <button class="key move" id="key-d" data-token="MV_RIGHT">RIGHT<i class="kk">D</i></button>
+      </div>
+    </div>
+
+    <div class="cluster">
+      <h3><span>LIFT</span></h3>
+      <div class="stack">
+        <button class="key move" id="key-up" data-token="MV_UP">UP<i class="kk">R / &uarr;</i></button>
+        <button class="key move" id="key-down" data-token="MV_DOWN">DOWN<i class="kk">F / &darr;</i></button>
+      </div>
+    </div>
+
+    <div class="cluster">
+      <h3><span>ROTATE</span><span id="rotation-step-label"></span></h3>
+      <div class="stack">
+        <button class="key move" id="key-z" data-token="ROTATE_CCW">&#8634; CCW<i class="kk">Z</i></button>
+        <button class="key move" id="key-x" data-token="ROTATE_CW">&#8635; CW<i class="kk">X</i></button>
+        <button class="key move" data-token="ROTATE_PITCH_POS">PITCH +Y</button>
+        <button class="key move" data-token="ROTATE_PITCH_NEG">PITCH −Y</button>
+        <button class="key move" data-token="ROTATE_ROLL_POS">ROLL +X</button>
+        <button class="key move" data-token="ROTATE_ROLL_NEG">ROLL −X</button>
+      </div>
+    </div>
+
+    <div id="centre">
+      <button id="btn-grasp">
+        <span>Grasp</span>
+        <span class="sub">Space</span>
+      </button>
+      <div class="recrow">
+        <button id="btn-start">&#9679; START</button>
+        <button id="btn-stop" class="disabled">&#9632; STOP &amp; SAVE</button>
+      </div>
+      <div class="recrow">
+        <button id="btn-cancel">CANCEL (discard + home)</button>
+      </div>
+    </div>
+  </div>
+
+  <form id="cmdbar">
+    <span class="lb">Sequence</span>
+    <input id="cmd" type="text" autocomplete="off" spellcheck="false"
+           placeholder="w*3 a g   ·   MV_FWD*3 GRASP   —  one submit, executed in order"
+           aria-label="Action sequence">
+    <button class="tbtn" id="btn-cmd" type="submit">Run</button>
+  </form>
+
+  <div id="status">
+    <span class="st"><span class="lb">Rec</span><b id="st-rec">-</b></span>
+    <span class="st"><span class="lb">Steps</span><b id="st-steps">0</b></span>
+    <span class="st"><span class="lb">Last action</span><b id="st-action">-</b></span>
+    <span class="st"><span class="lb">History</span><b id="st-history">-</b></span>
+    <span class="st"><span class="lb">Gripper</span><b id="st-grip">OPEN</b></span>
+    <span class="st"><span class="lb">Picked</span><b id="st-pick" class="badmark">&#10007;</b></span>
+    <span class="st"><span class="lb">Placed</span><b id="st-place" class="badmark">&#10007;</b></span>
+    <span class="st"><span class="lb">Task done</span><b id="st-done" class="badmark">&#10007;</b></span>
+    <span class="st"><span class="lb">EEF</span><b id="st-pos">-</b></span>
+    <span class="st"><span class="lb">Saved</span><b id="st-saved">0</b></span>
+  </div>
+
+</div>
+
+<div id="help">
+  <div id="help-card">
+    <h1>WEB TELEOP REFERENCE</h1>
+    <p>Press <kbd>?</kbd> or <kbd>Esc</kbd> to close. <b>Every press executes immediately</b> —
+       there is nothing to queue and nothing to commit. Each step records the
+       <code>(observation, action)</code> pair FIRST, then moves, so what the policy will see at
+       inference is exactly what was saved. Hold a key or button to repeat.</p>
+
+    <h2>BASE CONTROL (when enabled)</h2>
+    <p>BASE FWD/BACK/LEFT/RIGHT follow the robot's current heading. Q/E turn left/right.
+       Base-only mode uses W/S/A/D and the arrow keys. With arm control enabled,
+       hold Shift with W/S/A/D for the base; unmodified W/S/A/D move the arm,
+       R/F move the arm up/down. Each press finishes a measured motion.
+       Grasp/Release and wrist rotation are available when their controls are enabled.</p>
+
+    <h2>ARM DIRECTIONS</h2>
+    <p id="arm-direction-help">FWD = image up · BACK = image down · LEFT = image left · RIGHT = image right · 2 cm per step.
+       In the wrist view the gripper is fixed at the centre and the world moves under it.</p>
+
+    <h2>KEYBOARD (equivalent to the buttons)</h2>
+    <table>
+      <tr><td class="k"><kbd>W</kbd><kbd>S</kbd><kbd>A</kbd><kbd>D</kbd></td><td>forward / back / left / right</td></tr>
+      <tr><td class="k"><kbd>R</kbd><kbd>F</kbd> or <kbd>&uarr;</kbd><kbd>&darr;</kbd></td><td>up / down</td></tr>
+      <tr><td class="k"><kbd>Z</kbd><kbd>X</kbd></td><td>rotate ccw / cw</td></tr>
+      <tr><td class="k"><kbd>Space</kbd></td><td>gripper — sends whatever the big button says (<code>GRASP</code> or <code>RELEASE</code>); already-satisfied is a no-op, never a reversal</td></tr>
+      <tr><td class="k"><kbd>P</kbd></td><td>start / stop recording</td></tr>
+      <tr><td class="k"><kbd>C</kbd><kbd>C</kbd></td><td>cancel — press twice to discard and home</td></tr>
+    </table>
+
+    <h2>READING THE PAGE</h2>
+    <table>
+      <tr><td class="k">result line</td><td>the server's reply to the last action; amber for a note, red for a refusal</td></tr>
+      <tr><td class="k">Picked</td><td>a GRASP that catches nothing auto-releases and this stays &#10007; — re-align, then retry</td></tr>
+      <tr><td class="k">green banner</td><td>task complete — STOP &amp; SAVE is allowed now, and only now</td></tr>
+      <tr><td class="k">REC pill</td><td>rollout name and live step count while recording</td></tr>
+    </table>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const REPEAT_MS = 170;          // hold-to-repeat cadence, mirrors --move-interval
+const humanViewer = document.body.dataset.humanViewer === "true";
+if (humanViewer) document.body.classList.add("human-viewer");
+const CANCEL_LABEL = humanViewer ? "CANCEL (discard + stop)" : "CANCEL (discard + home)";
+$("btn-cancel").textContent = CANCEL_LABEL;
+let inflight = false;           // one motion command at a time from this client
+let readOnly = document.body.dataset.readOnly === "true";
+let agentControls = false;
+let rotationEnabled = document.body.dataset.rotationControl === "true";
+let actionGroups = document.body.dataset.baseControl === "true"
+    ? {base: true, arm: document.body.dataset.armControl === "true",
+       gripper: document.body.dataset.gripperControl === "true"} : null;
+let selectedCameraView = null;
+let selectedCameraGroup = null;
+let cameraRequest = null;
+let cameraGroupSeq = null;
+let boundaryCameraMode = false;
+let boundaryCameraSeq = null;
+let boundaryCameraCapturedAt = null;
+let boundaryCameraRequest = null;
+let boundaryCameraRetryAt = 0;
+let availableActions = null;
+const GUMI_BASE = location.pathname === "/gumi" || location.pathname.startsWith("/gumi/") ? "/gumi" : "";
+function gumiPath(path) { return GUMI_BASE + (path.startsWith("/") ? path : "/" + path); }
+
+let selectedArm = "left";
+let metricReady = false;
+function selectedToken(token) {
+  return selectedArm === "right" && /^(MV_|ROTATE_|GRASP$|RELEASE$)/.test(token) ? "RIGHT_" + token : token;
+}
+function gripperClosed() {
+  return selectedArm === "right" ? lastState?.robot_state?.right_arm?.gripper_closed : lastState?.gripper_closed;
+}
+function gripperToken() {
+  const command = selectedArm === "right" ? lastState?.robot_state?.right_arm?.gripper_command_name : lastState?.next_gripper === "RELEASE" ? "GRASP" : null;
+  return selectedToken(gripperClosed() || command === "GRASP" ? "RELEASE" : "GRASP");
+}
+function metricCommand(token) {
+  const bounds = lastState.human_command_bounds[token];
+  if (!bounds) throw new Error("No command bounds for " + token);
+  const command = {action: token};
+  const field = bounds.magnitude_field;
+  if (!field) return command;
+  const id = field === "angle_deg" ? "motion-angle" : token.startsWith("BASE_") ? "base-distance"
+      : token.startsWith("TRUNK_") ? "trunk-distance" : "arm-distance";
+  const scale = field === "distance_m" ? 100 : 1;
+  const value = Number($(id).value) / scale;
+  if (!Number.isFinite(value) || value < bounds.minimum || value > bounds.maximum)
+    throw new Error(`${token}: enter ${bounds.minimum * scale}–${bounds.maximum * scale} ${scale === 100 ? "cm" : "degrees"}`);
+  command[field] = value;
+  return command;
+}
+$("arm-select").addEventListener("change", () => {
+  selectedArm = $("arm-select").value;
+  boundaryCameraSeq = null;
+  if (lastState) applyState(lastState);
+});
+function tokenAllowed(token) {
+  token = selectedToken(token);
+  return !readOnly && !agentControls && availableActions !== null && availableActions.has(token);
+}
+
+function applyCapabilities() {
+  $("base-controls").style.display = actionGroups && actionGroups.base ? "block" : "none";
+  $("trunk-controls").style.display = availableActions && availableActions.has("TRUNK_UP") ? "block" : "none";
+  document.querySelectorAll(".move").forEach((el) => { el.disabled = !tokenAllowed(el.dataset.token); });
+  $("btn-grasp").disabled = !tokenAllowed("GRASP") && !tokenAllowed("RELEASE");
+  $("cmd").disabled = readOnly || agentControls;
+  $("btn-cmd").disabled = readOnly || agentControls;
+  if (actionGroups) {
+    for (const id of ["btn-edit", "btn-task", "task-input"]) {
+      $(id).disabled = true;
+    }
+    $("cmd").placeholder = actionGroups.gripper ? "MV_DOWN GRASP MV_UP BASE_BACK RELEASE"
+        : actionGroups.arm ? "BASE_FWD MV_FWD MV_DOWN" : "BASE_FWD BASE_TURN_LEFT*6";
+    for (const [id, key] of [["base-forward", "W"], ["base-back", "S"],
+                             ["base-left", "A"], ["base-right", "D"]]) {
+      $(id).querySelector(".kk").textContent = actionGroups.arm ? "Shift+" + key : key;
+    }
+  }
+}
+
+function setReadOnly(on) {
+  readOnly = on;
+  document.querySelectorAll(".move, #btn-grasp, #btn-start, #btn-stop, #btn-cancel, " +
+                            "#btn-edit, #btn-task, #task-input, #cmdbar input, #cmdbar button")
+    .forEach((el) => { el.disabled = on; });
+  if (on) {
+    $("rec-pill").textContent = "READ ONLY";
+    $("message").textContent = "Live cameras — controls disabled";
+  }
+  applyCapabilities();
+}
+setReadOnly(readOnly);
+
+function applyCameraView(s) {
+  if (Array.isArray(s.available_views) && s.available_views.length === 0 &&
+      Number.isInteger(s.observation_snapshot_id)) {
+    applyBoundaryCameraView(s);
+    return;
+  }
+  if (boundaryCameraMode) {
+    boundaryCameraMode = false;
+    boundaryCameraSeq = null;
+    boundaryCameraCapturedAt = null;
+    if (boundaryCameraRequest) boundaryCameraRequest.abort();
+    for (const id of ["cam-agent", "cam-wrist"]) {
+      $(id).removeAttribute("src");
+      delete $(id).dataset.view;
+    }
+  }
+  if (Array.isArray(s.camera_groups)) {
+    applyCameraGroups(s);
+    return;
+  }
+  const selectable = Array.isArray(s.camera_views) && s.camera_views.length > 0;
+  $("view-control").style.display = selectable ? "flex" : "none";
+  if (selectable) {
+    const catalog = s.camera_catalog || s.camera_views.map(view => ({view, label: s.camera_labels[view]}));
+    const select = $("camera-view");
+    const signature = JSON.stringify(catalog);
+    if (select.dataset.catalog !== signature) {
+      select.replaceChildren();
+      const groups = new Map();
+      for (const camera of catalog) {
+        let parent = select;
+        if (camera.group) {
+          if (!groups.has(camera.group)) {
+            const group = document.createElement("optgroup");
+            group.label = camera.group; groups.set(camera.group, group); select.appendChild(group);
+          }
+          parent = groups.get(camera.group);
+        }
+        const option = document.createElement("option");
+        option.value = camera.view; option.textContent = camera.label || camera.view;
+        parent.appendChild(option);
+      }
+      select.dataset.catalog = signature;
+    }
+    if (!s.camera_views.includes(selectedCameraView)) selectedCameraView = s.main_view || s.camera_views[0];
+    $("camera-view").value = selectedCameraView;
+    const img = $("cam-agent");
+    if (img.dataset.view !== selectedCameraView) {
+      img.dataset.view = selectedCameraView;
+      img.src = "/stream/" + selectedCameraView;
+    }
+    img.previousElementSibling.textContent = s.camera_labels[selectedCameraView];
+    img.alt = s.camera_labels[selectedCameraView] || selectedCameraView;
+  } else if (s.camera_labels) {
+    $("cam-agent").previousElementSibling.textContent = s.camera_labels.agentview;
+    if (!$("cam-agent").hasAttribute("src")) $("cam-agent").src = gumiPath("/stream/agentview");
+  }
+  if (s.camera_labels) $("cam-wrist").previousElementSibling.textContent = s.camera_labels.wrist;
+  if (s.available_views) {
+    const secondary = selectedCameraView === "head_depth" ? "wrist_depth" : "wrist";
+    const showWrist = s.available_views.includes(secondary) && (!selectable ||
+        selectedCameraView === "head" || selectedCameraView === "head_depth");
+    if (showWrist && ($("cam-wrist").dataset.view !== secondary || !$("cam-wrist").hasAttribute("src"))) {
+      $("cam-wrist").dataset.view = secondary;
+      $("cam-wrist").src = "/stream/" + secondary;
+    }
+    if (showWrist && s.camera_labels) $("cam-wrist").previousElementSibling.textContent = s.camera_labels[secondary];
+    if (!showWrist && humanViewer) $("cam-wrist").removeAttribute("src");
+    $("cam-wrist").parentElement.style.display = showWrist ? "flex" : "none";
+    $("views").style.gridTemplateColumns = showWrist ? "1fr 1fr" : "1fr";
+    $("views").classList.toggle("single", !showWrist);
+  }
+  const depth = s.depth_display;
+  $("depth-legend").textContent = depth && selectedCameraView && selectedCameraView.includes("depth")
+      ? `Depth ${depth.min_m}–${depth.max_m} m · warm: near · cool: far · black: invalid` : "";
+}
+
+function applyBoundaryCameraView(s) {
+  if (!boundaryCameraMode) {
+    boundaryCameraMode = true;
+    selectedCameraGroup = null;
+    if (cameraRequest) cameraRequest.abort();
+    for (const id of ["cam-agent", "cam-wrist"]) $(id).removeAttribute("src");
+  }
+  $("view-control").style.display = "none";
+  $("cam-agent").previousElementSibling.textContent = "R1 head · latest observation";
+  $("cam-wrist").previousElementSibling.textContent = `R1 ${selectedArm} wrist · latest observation`;
+  $("cam-wrist").parentElement.style.display = "flex";
+  $("views").style.gridTemplateColumns = "1fr 1fr";
+  $("views").classList.remove("single");
+  $("depth-legend").textContent = boundaryCameraCapturedAt
+      ? `Preview paused · images update after each action · captured ${boundaryCameraCapturedAt}`
+      : "Preview paused · loading the latest observation";
+  refreshBoundaryCameras(s.observation_snapshot_id);
+}
+
+async function refreshBoundaryCameras(snapshotId) {
+  if (boundaryCameraRequest || snapshotId === boundaryCameraSeq || Date.now() < boundaryCameraRetryAt) return;
+  const controller = new AbortController();
+  boundaryCameraRequest = controller;
+  const timeout = setTimeout(() => controller.abort(), 30000);
+  try {
+    const response = await fetch(gumiPath("/api/agent-observation"), {signal: controller.signal});
+    if (!response.ok) throw new Error("Camera observation unavailable");
+    const observation = await response.json();
+    if (!boundaryCameraMode || controller.signal.aborted) return;
+    for (const [id, name] of [["cam-agent", "agentview_rgb"], ["cam-wrist", selectedArm === "right" ? "right_wrist_rgb" : "wrist_rgb"]]) {
+      const image = observation.images && observation.images[name];
+      if (image && image.png_base64) {
+        $(id).src = "data:image/png;base64," + image.png_base64;
+        $(id).dataset.frameSeq = observation.snapshot_id;
+        $(id).alt = name === "agentview_rgb" ? "R1 head latest observation" : `R1 ${selectedArm} wrist latest observation`;
+      }
+    }
+    boundaryCameraSeq = observation.snapshot_id;
+    boundaryCameraCapturedAt = observation.captured_at;
+    $("depth-legend").textContent =
+        `Preview paused · images update after each action · captured ${observation.captured_at}`;
+  } catch (error) {
+    boundaryCameraRetryAt = Date.now() + 3000;
+  } finally {
+    clearTimeout(timeout);
+    if (boundaryCameraRequest === controller) boundaryCameraRequest = null;
+  }
+}
+
+function applyCameraGroups(s) {
+  const groups = s.camera_groups.filter(group => group.views.length > 0);
+  if (groups.length === 0) return;
+  $("view-control").style.display = "flex";
+  const select = $("camera-view");
+  const signature = JSON.stringify(groups.map(group => [group.id, group.label]));
+  if (select.dataset.catalog !== signature) {
+    select.replaceChildren();
+    for (const group of groups) {
+      const option = document.createElement("option");
+      option.value = group.id;
+      option.textContent = group.label || group.id;
+      select.appendChild(option);
+    }
+    select.dataset.catalog = signature;
+  }
+  if (!groups.some(group => group.id === selectedCameraGroup)) {
+    selectedCameraGroup = groups.some(group => group.id === s.main_camera_group)
+        ? s.main_camera_group : groups.some(group => group.id === "robot") ? "robot" : groups[0].id;
+  }
+  const group = groups.find(item => item.id === selectedCameraGroup);
+  select.value = selectedCameraGroup;
+  const grid = $("views");
+  const layout = JSON.stringify([group.id, group.views]);
+  if (grid.dataset.layout !== layout) {
+    if (cameraRequest) { cameraRequest.abort(); cameraRequest = null; }
+    grid.replaceChildren();
+    for (const view of group.views) {
+      const tile = document.createElement("div"); tile.className = "view";
+      tile.dataset.view = view;
+      const tag = document.createElement("span"); tag.className = "tag";
+      tag.textContent = s.camera_labels[view] || view;
+      const image = document.createElement("img"); image.dataset.view = view;
+      image.alt = tag.textContent;
+      tile.append(tag, image); grid.appendChild(tile);
+    }
+    grid.dataset.layout = layout; grid.dataset.group = group.id;
+    grid.classList.toggle("single", group.views.length === 1);
+    const columns = group.id === "global" ? 3 : group.id === "robot" ? 2 : 1;
+    grid.style.gridTemplateColumns = `repeat(${columns}, minmax(0, 1fr))`;
+    cameraGroupSeq = null;
+    refreshCameraGroup();
+  }
+  const depth = s.depth_display;
+  $("depth-legend").textContent = depth && group.id === "robot"
+      ? `Depth ${depth.min_m}–${depth.max_m} m · warm: near · cool: far · black: invalid` : "";
+}
+
+async function refreshCameraGroup() {
+  if (!selectedCameraGroup || cameraRequest) return;
+  const controller = new AbortController();
+  cameraRequest = controller;
+  try {
+    const response = await fetch(gumiPath("/api/camera-group/" + selectedCameraGroup), {signal: controller.signal});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.group !== selectedCameraGroup || data.frame_seq === cameraGroupSeq) return;
+    for (const image of $("views").querySelectorAll("img[data-view]")) {
+      const pixels = data.images[image.dataset.view];
+      if (pixels) { image.src = "data:image/jpeg;base64," + pixels; image.dataset.frameSeq = data.frame_seq; }
+    }
+    cameraGroupSeq = data.frame_seq;
+  } catch (error) { /* Reconnect after a server restart or category change. */ }
+  finally { if (cameraRequest === controller) cameraRequest = null; }
+}
+setInterval(refreshCameraGroup, 200);
+$("camera-view").addEventListener("change", () => {
+  if (lastState && lastState.camera_groups) {
+    selectedCameraGroup = $("camera-view").value;
+    applyCameraGroups(lastState);
+    return;
+  }
+  selectedCameraView = $("camera-view").value;
+  if (lastState) applyCameraView(lastState);
+});
+
+async function post(cmd, payload) {
+  const recordCommand = ["start", "stop", "cancel"].includes(cmd);
+  const humanRecording = humanViewer && lastState && lastState.recording_enabled && recordCommand;
+  if (readOnly && !humanRecording) return { ok: false, message: "Controls are disabled in this preview" };
+  if (agentControls && !recordCommand) return { ok: false, message: "Agent owns robot control" };
+  const actionToken = cmd === "command" ? payload?.command?.action : payload?.token;
+  if (actionGroups && !humanRecording && (!["move", "step", "command"].includes(cmd) ||
+      cmd === "command" && !metricReady || actionToken && !tokenAllowed(actionToken))) {
+    const message = "This control is disabled";
+    showMessage(message, true);
+    return { ok: false, message };
+  }
+  try {
+    const r = await fetch(gumiPath("/api/" + cmd), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload || {}),
+    });
+    const data = await r.json();
+    if (data.message) showMessage(data.message, !data.ok);
+    if (data.state) applyState(data.state);
+    return data;
+  } catch (e) {
+    showMessage("Request failed: " + e, true);
+    return { ok: false };
+  }
+}
+
+async function sendMove(token) {
+  if (inflight || !tokenAllowed(token)) return;
+  inflight = true;
+  token = selectedToken(token);
+  try {
+    if (metricReady) await post("command", {command: metricCommand(token)});
+    else await post(/(GRASP|RELEASE)$/.test(token) ? "step" : "move", {token});
+  } catch (error) { showMessage(error.message, true); }
+  finally { inflight = false; }
+}
+
+// The result band carries the state in its background, not just its text colour.
+function showMessage(text, isErr) {
+  const el = $("message");
+  el.textContent = text;
+  el.className = isErr ? "err" : "good";
+}
+
+// -- movement keys: click = one step, hold = repeat --------------------------
+document.querySelectorAll(".move").forEach((btn) => {
+  const token = btn.dataset.token;
+  let timer = null;
+  const start = (ev) => {
+    ev.preventDefault();
+    if (readOnly || btn.disabled) return;
+    btn.classList.add("pressed");
+    sendMove(token);
+    if (!metricReady) timer = setInterval(() => sendMove(token), REPEAT_MS);
+  };
+  const stop = () => {
+    btn.classList.remove("pressed");
+    if (timer) { clearInterval(timer); timer = null; }
+  };
+  btn.addEventListener("pointerdown", start);
+  btn.addEventListener("pointerup", stop);
+  btn.addEventListener("pointerleave", stop);
+  btn.addEventListener("pointercancel", stop);
+});
+
+// Space / the button send the EXPLICIT token the button is showing, not a blind toggle.
+// /api/step's GRASP and RELEASE are idempotent, so acting on a stale view costs at most a
+// no-op -- it can never do the opposite of what the label promised. The result line then
+// names the token that actually ran.
+$("btn-grasp").addEventListener("click", () => {
+  sendMove(gripperToken());
+});
+$("btn-start").addEventListener("click", () => post("start"));
+$("btn-stop").addEventListener("click", () => post("stop"));
+
+// -- task retarget (refused by the backend while recording) -------------------
+// The form is folded away by default and takes the task text's place when opened, so the
+// bar stays one line either way.
+function editTask(on) {
+  $("task-form").classList.toggle("on", on);
+  $("task-text").style.display = on ? "none" : "";
+  if (on) { $("task-input").value = lastState ? (lastState.task_text || "") : ""; $("task-input").focus(); }
+}
+$("btn-edit").addEventListener("click", () => editTask(!$("task-form").classList.contains("on")));
+$("task-input").addEventListener("keydown", (e) => {
+  if (e.code === "Escape") { e.stopPropagation(); editTask(false); }
+});
+$("task-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("task-input");
+  const text = input.value.trim();
+  if (!text) { showMessage("Type a task description first", true); return; }
+  const data = await post("task", { task: text });
+  if (data.ok) { input.value = ""; input.blur(); editTask(false); }
+  poll();
+});
+
+// Cancel needs a second click within 3 s to actually discard.
+let cancelArmed = null;
+$("btn-cancel").addEventListener("click", () => {
+  const btn = $("btn-cancel");
+  if (cancelArmed) {
+    clearTimeout(cancelArmed); cancelArmed = null;
+    btn.classList.remove("confirm");
+    btn.textContent = CANCEL_LABEL;
+    post("cancel");
+  } else {
+    btn.classList.add("confirm");
+    btn.textContent = "Click again to discard";
+    cancelArmed = setTimeout(() => {
+      cancelArmed = null;
+      btn.classList.remove("confirm");
+      btn.textContent = CANCEL_LABEL;
+    }, 3000);
+  }
+});
+
+// -- command line: the same /api/step an agent posts ---------------------------
+$("cmdbar").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = $("cmd");
+  const text = input.value.trim();
+  if (!text) { showMessage("Type a sequence first, e.g. w*3 a g", true); return; }
+  await post("step", { command: text });
+  input.select();
+});
+
+// -- help overlay -------------------------------------------------------------
+function toggleHelp(on) { $("help").classList.toggle("on", on); }
+$("help").addEventListener("click", () => toggleHelp(false));
+
+// -- physical keyboard mirrors the on-screen keys ----------------------------
+const KEYMAP = {
+  KeyW: "key-w", KeyA: "key-a", KeyS: "key-s", KeyD: "key-d",
+  ArrowUp: "key-up", ArrowDown: "key-down", ArrowLeft: "key-a", ArrowRight: "key-d",
+  KeyR: "key-up", KeyF: "key-down",  // R/F = up/down, unified with DAGGER + the pygame collector
+  KeyZ: "key-z", KeyX: "key-x",
+};
+const BASE_KEYMAP = {
+  KeyW: "base-forward", KeyS: "base-back", KeyA: "base-left", KeyD: "base-right",
+  ArrowUp: "base-forward", ArrowDown: "base-back", ArrowLeft: "base-left", ArrowRight: "base-right",
+  KeyQ: "base-turn-left", KeyE: "base-turn-right",
+};
+function keyboardMap(event) {
+  if (actionGroups && actionGroups.base) {
+    if (!actionGroups.arm || event.shiftKey) return BASE_KEYMAP;
+    return {...KEYMAP, KeyQ: "base-turn-left", KeyE: "base-turn-right"};
+  }
+  return KEYMAP;
+}
+const kbTimers = {};
+const kbButtons = {};
+function isTyping(e) {
+  const t = e.target;
+  return !!t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable);
+}
+document.addEventListener("keydown", (e) => {
+  if (e.repeat || isTyping(e)) return;   // never hijack keys typed into the task box
+  if (e.key === "?" || e.code === "Slash" && e.shiftKey) {
+    e.preventDefault(); toggleHelp(!$("help").classList.contains("on")); return;
+  }
+  if (e.code === "Escape") { toggleHelp(false); return; }
+  if (e.code === "KeyP") {
+    e.preventDefault();
+    (lastState && lastState.recording ? $("btn-stop") : $("btn-start")).click();
+    return;
+  }
+  if (e.code === "KeyC") { e.preventDefault(); $("btn-cancel").click(); return; }
+  if (readOnly) return;
+  if (e.code === "Space") { e.preventDefault(); $("btn-grasp").click(); return; }
+  const id = keyboardMap(e)[e.code];
+  if (!id) return;
+  e.preventDefault();
+  const btn = $(id);
+  if (btn.disabled) return;
+  kbButtons[e.code] = id;
+  btn.classList.add("pressed");
+  sendMove(btn.dataset.token);
+  if (!metricReady) kbTimers[e.code] = setInterval(() => sendMove(btn.dataset.token), REPEAT_MS);
+});
+document.addEventListener("keyup", (e) => {
+  const id = kbButtons[e.code] || keyboardMap(e)[e.code];
+  if (!id) return;
+  $(id).classList.remove("pressed");
+  if (kbTimers[e.code]) { clearInterval(kbTimers[e.code]); delete kbTimers[e.code]; }
+  delete kbButtons[e.code];
+});
+
+// -- state polling ------------------------------------------------------------
+let lastState = null;
+function mark(el, on) {
+  el.textContent = on ? "✓" : "✗";
+  el.className = on ? "okmark" : "badmark";
+}
+function applyState(s) {
+  lastState = s;
+  agentControls = s.control_owner === "agent";
+  availableActions = new Set(s.step_tokens || []);
+  metricReady = s.human_parameterized_commands === true;
+  $("arm-select").options[1].disabled = !availableActions.has("RIGHT_MV_UP");
+  if ($("arm-select").options[1].disabled) selectedArm = "left";
+  $("arm-select").value = selectedArm;
+  for (const id of ["arm-distance", "base-distance", "trunk-distance", "motion-angle"]) $(id).disabled = !metricReady;
+  $("motion-hint").textContent = metricReady ? "One press = one requested motion. Raw command sequences use fixed steps."
+      : "Fixed steps; custom lengths require an updated simulator.";
+  actionGroups = s.action_groups || null;
+  rotationEnabled = !!s.rotation_enabled;
+  setReadOnly(!!s.read_only);
+  const recordingEnabled = s.recording_enabled === true || (!actionGroups && !readOnly && s.recording_enabled !== false);
+  const finalizing = s.recording_status === "finalizing";
+  $("btn-start").disabled = !recordingEnabled || !!s.recording || finalizing;
+  $("btn-stop").disabled = !recordingEnabled || !s.recording || !s.can_stop;
+  $("btn-cancel").disabled = !recordingEnabled || finalizing || humanViewer && !s.recording && !s.busy && !agentControls;
+  $("viewer-info").style.display = s.human_viewer ? "block" : "none";
+  if (s.human_viewer) {
+    const settings = s.recording_settings;
+    const recordedCameras = s.recording_views && s.recording_views.length
+        ? s.recording_views.length : s.camera_catalog.length;
+    const layoutText = settings.layout === "groups"
+        ? `grouped grids · ${settings.size}px per camera`
+        : `${settings.aspect_ratio} · ${settings.size}×${settings.size}`;
+    $("recording-settings").textContent =
+        `${recordedCameras} recording cameras · ${layoutText} · ${settings.fps} fps · ${settings.codec} · ${settings.playback_speed}× playback`;
+    $("recording-detail").textContent = s.recording_error || (finalizing ? "Saving all camera videos…"
+        : s.recording ? `Recording · ${s.recording_elapsed_s.toFixed(1)} s`
+        : s.last_recording ? "Saved: " + s.last_recording.path : "START records synchronized camera groups; STOP saves; CANCEL discards and stops motion.");
+    const files = $("recording-files");
+    const id = s.last_recording ? s.last_recording.id : "";
+    if (files.dataset.recording !== id) {
+      files.replaceChildren(); files.dataset.recording = id;
+      for (const video of s.last_recording ? s.last_recording.videos : []) {
+        const link = document.createElement("a");
+        link.href = gumiPath(video.url); link.download = video.filename;
+        link.textContent = `${video.label || video.view} (${(video.size_bytes/1024).toFixed(0)} KB)`;
+        files.appendChild(link);
+      }
+    }
+  }
+  $("task-text").textContent = s.task_text || "-";
+  const pill = $("rec-pill");
+  if (s.recording) {
+    pill.textContent = "● REC " + (s.human_viewer ? s.recording_elapsed_s.toFixed(1) + " s" : (s.rollout || "") + " · step " + s.steps);
+    pill.classList.add("rec");
+  } else {
+    pill.textContent = agentControls ? "AGENT · human movement locked" : readOnly ? "READ ONLY" : (actionGroups && actionGroups.base
+        ? ((actionGroups.gripper ? "BASE + ARM + GRIPPER" : actionGroups.arm ? "BASE + ARM" : "BASE") +
+           (rotationEnabled ? " + ROTATE" : "")) : "IDLE");
+    pill.classList.remove("rec");
+  }
+  // The task is locked for the duration of a rollout (the backend refuses it too).
+  $("task-input").disabled = readOnly || agentControls || !!s.recording || s.task_editable === false;
+  $("btn-task").disabled = readOnly || agentControls || !!s.recording || s.task_editable === false;
+  $("btn-edit").disabled = readOnly || agentControls || !!s.recording || s.task_editable === false;
+  $("btn-edit").textContent = s.recording ? "Locked" : "Edit";
+  if (s.recording) editTask(false);
+  $("st-rec").textContent = s.recording ? (s.rollout || "recording") : "idle";
+  $("st-steps").textContent = s.steps;
+  const actionLabel = a => typeof a === "string" ? a : a.action +
+    (a.distance_m != null ? ` (${a.distance_m} m)` : a.angle_deg != null ? ` (${a.angle_deg}°)` : "");
+  $("st-action").textContent = s.macro_progress ? actionLabel(s.macro_progress.command) +
+    ` · ${s.macro_progress.executed_count}/${s.macro_progress.planned_count}` : s.last_token || "-";
+  $("st-history").textContent = (s.history || []).map(actionLabel).join(" → ") || "-";
+  $("st-grip").textContent = readOnly || actionGroups && !actionGroups.gripper
+      ? "—" : (gripperClosed() == null ? "UNKNOWN" : gripperClosed() ? "CLOSED" : "OPEN");
+  // Only the label span: the button also holds its key hint in .sub.
+  $("btn-grasp").firstElementChild.textContent =
+      gripperToken().endsWith("RELEASE") ? "Release" : "Grasp";
+  $("btn-grasp").classList.toggle("closed", gripperClosed());
+  mark($("st-pick"), s.holding_estimate || s.picked > 0);
+  mark($("st-place"), s.sim ? s.task_done : s.placed > 0);
+  mark($("st-done"), s.task_done);
+  if (readOnly || s.task_evaluation_available === false) {
+    for (const id of ["st-pick", "st-place", "st-done"]) {
+      $(id).textContent = "—";
+      $(id).className = "";
+    }
+    if (!readOnly && s.holding_estimate != null) mark($("st-pick"), s.holding_estimate);
+  }
+  applyCameraView(s);
+  if (s.base_config) $("base-step-label").textContent =
+      `${s.base_config.translation_m * 100} cm / ${s.base_config.rotation_deg}° · robot frame`;
+  if (s.trunk_config) $("trunk-step-label").textContent = `${s.trunk_config.translation_m * 100} cm`;
+  const height = s.robot_state && s.robot_state.trunk_height_m;
+  const controlHeight = s.robot_state && s.robot_state.trunk_control_height_m;
+  $("trunk-height-label").textContent = height == null ? "—" : `${(height * 100).toFixed(1)} cm`;
+  $("trunk-height-label").title = controlHeight == null ? "Installed torso height in robot base"
+      : `Installed height: ${(height * 100).toFixed(2)} cm; control height: ${(controlHeight * 100).toFixed(2)} cm. Limits apply to control height.`;
+  if (s.trunk_config && controlHeight != null) $("trunk-step-label").textContent =
+      `Control ${(controlHeight * 100).toFixed(1)} cm · range ${s.trunk_config.minimum_height_m * 100}–${s.trunk_config.maximum_height_m * 100} cm`;
+  if (s.arm_config) {
+    $("arm-label").textContent = "ARM · " + selectedArm.toUpperCase();
+    $("arm-step-label").textContent = `${s.arm_config.translation_m * 100} cm · robot frame`;
+    $("arm-direction-help").textContent =
+        selectedArm.toUpperCase() + " arm end effector: FWD/BACK = robot +X/-X, LEFT/RIGHT = +Y/-Y, UP/DOWN = +Z/-Z. " +
+        "Directions follow the current robot heading in both camera views. Translations hold the current orientation relative to the body.";
+  }
+  $("rotation-step-label").textContent = s.rotation_config && rotationEnabled
+      ? `${s.rotation_config.rotation_deg}° · wrist axis` : "";
+  if (rotationEnabled) $("arm-direction-help").textContent +=
+      " Z/X rotate CCW/CW around local Z. PITCH rotates about local Y; ROLL about local X (right-hand rule). All rotations hold the end-effector position.";
+  const position = selectedArm === "right" ? s.robot_state?.right_arm?.ee_pose?.position_m : s.ee_pos;
+  $("st-pos").textContent = position ? position.join(", ") : "-";
+  if (metricReady) {
+    $("arm-step-label").textContent = "Custom distance · robot frame";
+    $("base-step-label").textContent = "Custom distance / angle · robot frame";
+    if (controlHeight == null) $("trunk-step-label").textContent = "Custom distance";
+    $("rotation-step-label").textContent = "Custom angle · local wrist axes";
+  }
+  $("st-saved").textContent = s.rollouts_saved;
+  // Stop is gated on task_done; the banner says so instead of hiding it in the strip.
+  $("btn-stop").classList.toggle("disabled", !s.can_stop);
+  $("banner-done").classList.toggle("on", !!s.task_done);
+  if (s.message) showMessage(s.message, false);
+}
+async function poll() {
+  try {
+    const r = await fetch(gumiPath("/api/state"));
+    applyState(await r.json());
+  } catch (e) { /* server restarting; keep polling */ }
+}
+setInterval(poll, 500);
+poll();
+
+// MJPEG streams occasionally drop when the server restarts -- auto-reconnect.
+for (const id of ["cam-agent", "cam-wrist"]) {
+  const image = $(id);
+  image.addEventListener("error", () => {
+    setTimeout(() => {
+      if (image.isConnected && image.hasAttribute("src") && !image.src.startsWith("data:")) {
+        image.src = image.src.split("?")[0] + "?t=" + Date.now();
+      }
+    }, 1500);
+  });
+}
+</script>
+</body>
+</html>

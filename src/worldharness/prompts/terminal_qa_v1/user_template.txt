@@ -1,0 +1,23 @@
+EPISODE
+{{public_episode_metadata_json}}
+
+PUBLIC TASK
+{{public_task_json}}
+
+QUESTIONS
+{{questions_public_json}}
+
+INITIAL OBSERVATION
+{{initial_overview_manifest_json}}
+[Attach the original frozen initial global RGB here.]
+
+TERMINAL OBSERVATIONS
+{{terminal_observation_manifest_json}}
+[Attach the frozen terminal public robot-camera images here.]
+{{terminal_public_observation_json}}
+
+COMPLETE SAVED EPISODE NOTES
+{{complete_episode_notes_json}}
+
+OUTPUT SCHEMA
+{{answer_schema_json}}
