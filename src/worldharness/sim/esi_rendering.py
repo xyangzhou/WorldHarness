@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import time
+import math
 
 
 def post_step_without_observation(env, action):
@@ -110,7 +111,6 @@ class RecordingCadence:
     """Schedule owner-thread video captures using simulation time, without catch-up bursts."""
 
     def __init__(self, frequency_hz=5.0):
-        import math
         if not math.isfinite(frequency_hz) or frequency_hz <= 0:
             raise ValueError("Recording frequency must be finite and positive.")
         self.interval_s = 1.0 / frequency_hz
@@ -120,8 +120,11 @@ class RecordingCadence:
         if not active:
             self.last = None
             return False
-        if (self.last is None or simulation_time < self.last
-                or simulation_time - self.last >= self.interval_s - 1e-9):
+        if self.last is None or simulation_time < self.last - 1e-9:
             self.last = simulation_time
+            return True
+        intervals = math.floor((simulation_time - self.last + 1e-9) / self.interval_s)
+        if intervals:
+            self.last += intervals * self.interval_s
             return True
         return False

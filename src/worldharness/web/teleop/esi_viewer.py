@@ -45,7 +45,8 @@ class ESIViewerBackend:
             if (debug_cameras or item['group'] == 'Robot')
             and (depth_views or not item['view'].endswith('_depth'))]
         session = getattr(getattr(robot_backend, 'observation_source', None), 'session', None)
-        self.recorder = HumanVideoRecorder(recording_dir, config, metadata={'camera_catalog': self.camera_catalog},
+        self.recorder = HumanVideoRecorder(recording_dir, config, metadata={'camera_catalog': self.camera_catalog,
+                                                    'recording_hz': performance.get('recording_hz', 5.0)},
                                           performance=getattr(session, 'performance', None))
         policy = getattr(robot_backend, 'world_policy', None)
         if policy is not None:
@@ -102,12 +103,12 @@ class ESIViewerBackend:
 
     def publish(self, snapshot: CameraSnapshot):
         self._publish_frames(snapshot.human_views(), snapshot.observation.snapshot_id,
-                             snapshot.observation.captured_at)
+                             snapshot.observation.captured_at, boundary=True)
 
     def publish_preview(self, preview):
         self._publish_frames(preview.frames, f'preview_{preview.preview_id}', preview.captured_at)
 
-    def _publish_frames(self, rgb, frame_id, captured_at):
+    def _publish_frames(self, rgb, frame_id, captured_at, *, boundary=False):
         allowed = {item['view'] for item in self.camera_catalog}
         rgb = {name: frame for name, frame in rgb.items() if name in allowed}
         encoded = {}
@@ -129,7 +130,8 @@ class ESIViewerBackend:
             self.frame_seq = frame_id
             self.frame_time = captured_at
             self.frame_cond.notify_all()
-        if self.recording_enabled:
+        if self.recording_enabled and (self.config.recording_mode != "demo"
+                or not boundary or self.recorder.status != "recording"):
             self.recorder.update(rgb, self.frame_seq, captured_at)
 
     def state(self):

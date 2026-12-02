@@ -18,12 +18,21 @@ def main():
     evaluate.add_argument("--benchmark", type=Path)
     evaluate.add_argument("--action-mode", choices=["parameterized", "fixed-repeat"], default="parameterized")
     evaluate.add_argument("--record-trajectory", action="store_true")
+    evaluate.add_argument("--record", dest="recording_mode", action="store_const", const="snapshots",
+                   help="Record an episode video using snapshots")
+    evaluate.add_argument("--recording-mode", choices=("snapshots", "constant_fps", "demo"),
+                   help="Export MP4 videos; demo records 1080p views at their original aspect ratio at 5 Hz")
     scene = commands.add_parser("scene")
     scene.add_argument("--source", type=Path, required=True)
     scene.add_argument("--instruction", required=True)
     scene.add_argument("--gpu", type=int, required=True)
     scene.add_argument("--port", type=int, default=8615)
     scene.add_argument("--seed", type=int, default=0)
+    scene.add_argument("--record", dest="recording_mode", action="store_const", const="snapshots",
+                   help="Record an episode video using snapshots")
+    scene.add_argument("--recording-mode", choices=("snapshots", "constant_fps", "demo"),
+                   help="Export MP4 videos; demo records 1080p views at their original aspect ratio at 5 Hz")
+    scene.add_argument("--recording-dir", type=Path, default=Path("recordings"))
     client = commands.add_parser("run")
     client.add_argument("--url", required=True)
     client.add_argument("--public-task", type=Path, required=True)
@@ -32,7 +41,7 @@ def main():
     args = parser.parse_args()
     if args.command == "scene":
         from .r1 import serve_scene
-        return serve_scene(args.source, args.instruction, args.gpu, args.port, args.seed)
+        return serve_scene(args.source, args.instruction, args.gpu, args.port, args.seed, args.recording_mode, args.recording_dir)
     import yaml
     if args.command == "eval":
         from worldleague.resources import evaluation_config
@@ -57,6 +66,8 @@ def main():
         "--seed", str(args.seed),
         "--action-mode", args.action_mode,
     ])
+    if args.recording_mode:
+        command.extend(["--recording-mode", args.recording_mode])
     if args.record_trajectory:
         command.append("--record-trajectory")
     env = dict(

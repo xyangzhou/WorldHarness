@@ -5,3 +5,4 @@ dist/
 .venv/
 runs/
 /configs/
+/research_log.md

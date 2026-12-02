@@ -70,7 +70,7 @@ def control_metadata(controller, executor, question):
     )
 
 
-def serve_scene(source, instruction, gpu, port, seed):
+def serve_scene(source, instruction, gpu, port, seed, recording_mode=None, recording_dir="recordings"):
     """Open an R1 HTTP endpoint on an ESI scene supplied by the caller."""
     import os
     import random
@@ -102,6 +102,11 @@ def serve_scene(source, instruction, gpu, port, seed):
         session.reset()
         controller, executor = create_controller(session)
         metadata = control_metadata(controller, executor, instruction)
-        run_esi_control(session, metadata, controller, executor, port=port, preview_fps=0)
+        options = {}
+        if recording_mode:
+            from .recording import prepare_video, video_server_options
+            config = prepare_video(session, recording_mode)
+            options = video_server_options(session, metadata, config, recording_dir)
+        run_esi_control(session, metadata, controller, executor, port=port, preview_fps=0, **options)
     finally:
         session.close()

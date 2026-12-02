@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 import queue
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
@@ -36,9 +37,16 @@ def recording_layouts(frames, config, catalog=()):
     names = [item['view'] for item in catalog if item['view'] in frames]
     names.extend(name for name in frames if name not in names)
     if config.recording_layout == 'individual':
-        return {name: {'camera_views': [name], 'label': cameras.get(name, {}).get('label', name),
-                       'columns': 1, 'rows': 1, 'size': [config.video_size, config.video_size]}
-                for name in names}
+        layouts = {}
+        for name in names:
+            height = width = config.video_size
+            if config.recording_mode == 'demo':
+                source_height, source_width = frames[name].shape[:2]
+                # H.264 in yuv420p needs even dimensions.
+                width = max(2, 2 * round(height * source_width / (2 * source_height)))
+            layouts[name] = {'camera_views': [name], 'label': cameras.get(name, {}).get('label', name),
+                             'columns': 1, 'rows': 1, 'size': [width, height]}
+        return layouts
     groups = {}
     for name in names:
         fallback = 'ESI' if name == 'scene' else 'Global' if name.startswith('global_') else 'Robot'
@@ -63,6 +71,9 @@ def recording_frames(frames, layouts, config):
     """Compose copied human frames without modifying any robot sensor buffer."""
     outputs = {}
     for name, layout in layouts.items():
+        if config.recording_mode == 'demo':
+            outputs[name] = cv2.resize(frames[name], tuple(layout['size']), interpolation=cv2.INTER_LINEAR)
+            continue
         if config.recording_layout == 'individual':
             outputs[name] = square_frame(frames[name], config.video_size)
             continue
@@ -135,6 +146,7 @@ class HumanVideoRecorder:
         self.metadata = metadata or {}
         self.performance = performance
         self.lock = threading.RLock()
+        self.queue_space = threading.Condition(self.lock)
         self.latest = {}
         self.latest_snapshot = None
         self.status = 'idle'
@@ -161,6 +173,14 @@ class HumanVideoRecorder:
                 elif self.pause_intervals and self.pause_intervals[-1][1] is None:
                     self.pause_intervals[-1][1] = time.monotonic()
 
+    @contextmanager
+    def model_wait(self):
+        self.set_model_wait(True)
+        try:
+            yield
+        finally:
+            self.set_model_wait(False)
+
     def recorded_elapsed(self, stamp):
         with self.lock:
             omitted = sum(max(0., min(stamp, end if end is not None else stamp) - max(self.started, begin))
@@ -184,11 +204,19 @@ class HumanVideoRecorder:
                 age = max(0., (datetime.now(timezone.utc)-datetime.fromisoformat(captured_at)).total_seconds())
                 now -= age
             self.latest_timestamp = now
-            if self.status == 'recording' and self.config.recording_mode == 'snapshots' and snapshot_id != previous and not self.model_wait_paused:
-                try:
-                    self.source_queue.put_nowait((self.latest_timestamp, snapshot_id, dict(self.latest)))
-                except queue.Full:
-                    self.dropped_snapshots += 1
+            if (self.status != 'recording' or self.config.recording_mode == 'constant_fps'
+                    or snapshot_id == previous or self.model_wait_paused):
+                return
+            sample = (now, snapshot_id, dict(self.latest))
+            if self.config.recording_mode == 'demo':
+                # Keep every 5 Hz sample even if the JPEG writer falls behind the simulator.
+                self.queue_space.wait_for(lambda: not self.source_queue.full() or self.status != 'recording')
+                if self.status != 'recording':
+                    return
+            try:
+                self.source_queue.put_nowait(sample)
+            except queue.Full:
+                self.dropped_snapshots += 1
 
     def state(self):
         with self.lock:
@@ -196,7 +224,8 @@ class HumanVideoRecorder:
                     'rollout': self.recording_id, 'rollouts_saved': self.saved,
                     'can_stop': self.status == 'recording', 'recording_error': self.error,
                     'recording_elapsed_s': max(0., time.monotonic()-self.started) if self.status == 'recording' else 0.,
-                    'recording_settings': {'aspect_ratio': 'per-group' if self.config.recording_layout == 'groups' else '1:1',
+                    'recording_settings': {'aspect_ratio': ('source' if self.config.recording_mode == 'demo'
+                                              else 'per-group' if self.config.recording_layout == 'groups' else '1:1'),
                                            'size': self.config.video_size,
                                            'fps': self.config.video_fps, 'playback_speed': self.config.playback_speed,
                                            'codec': 'H.264', 'crf': self.config.video_crf,
@@ -231,7 +260,7 @@ class HumanVideoRecorder:
                 self.status = 'idle'
                 shutil.rmtree(self.pending)
                 return {'ok': False, 'status': 503, 'message': 'Selected recording cameras are not ready.'}
-            worker_target = self._record_snapshots if self.config.recording_mode == 'snapshots' else self._record
+            worker_target = self._record_snapshots if self.config.recording_mode in ('snapshots', 'demo') else self._record
             self.worker = threading.Thread(target=worker_target, name='esi-video', daemon=True)
             self.worker.start()
             return {'ok': True, 'message': f'Recording all {len(self.initial_frames)} cameras · {self.config.playback_speed:g}× playback.'}
@@ -271,6 +300,9 @@ class HumanVideoRecorder:
                     stamp, snapshot_id, frames = self.source_queue.get(timeout=.1)
                 except queue.Empty:
                     continue
+                if self.config.recording_mode == 'demo':
+                    with self.queue_space:
+                        self.queue_space.notify_all()
                 append(stamp, snapshot_id, frames)
             duration = max(.001, self.recorded_elapsed(self.ended))
             (self.pending / 'samples.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in sources))
@@ -284,19 +316,27 @@ class HumanVideoRecorder:
                 }, indent=2)+'\n')
                 for name in names:
                     listing = self.pending / f'{name}.concat.txt'
-                    lines = []
-                    for index, row in enumerate(sources):
-                        end = sources[index+1]['recorded_elapsed_s'] if index+1 < len(sources) else duration
-                        lines += ["file '"+row['files'][name]+"'", 'duration '+str(max(.001, end-row['recorded_elapsed_s'])/self.config.playback_speed)]
-                    lines += ["file '"+sources[-1]['files'][name]+"'"]
-                    listing.write_text('\n'.join(lines)+'\n')
+                    if self.config.recording_mode == 'demo':
+                        # One native sample per output frame, independent of wall-clock render cost.
+                        inputs = ['-framerate', str(self.config.video_fps), '-i',
+                                  str(directory / f'{name}_%06d.jpg')]
+                    else:
+                        lines = []
+                        for index, row in enumerate(sources):
+                            end = sources[index+1]['recorded_elapsed_s'] if index+1 < len(sources) else duration
+                            seconds = max(.001, end - row['recorded_elapsed_s']) / self.config.playback_speed
+                            lines += ["file '"+row['files'][name]+"'", f'duration {seconds:.9f}']
+                        lines += ["file '"+sources[-1]['files'][name]+"'"]
+                        listing.write_text('\n'.join(lines)+'\n')
+                        inputs = ['-f', 'concat', '-safe', '0', '-i', str(listing), '-vf',
+                                  f'fps={self.config.video_fps}', '-t',
+                                  str(max(1/self.config.video_fps, duration/self.config.playback_speed))]
                     path = self.pending / f'{name}.mp4'
                     started = time.perf_counter()
                     with path.with_suffix('.ffmpeg.log').open('wb') as log:
                         process = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-hide_banner', '-loglevel', 'error',
                             '-progress', 'pipe:1', '-nostats',
-                            '-f', 'concat', '-safe', '0', '-i', str(listing), '-vf', f'fps={self.config.video_fps}',
-                            '-t', str(max(1/self.config.video_fps, duration/self.config.playback_speed)),
+                            *inputs,
                             '-an', '-c:v', 'libx264', '-preset', 'fast', '-crf', str(self.config.video_crf),
                             '-threads', '2', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(path)],
                             stdout=subprocess.PIPE, stderr=log, text=True)
@@ -317,7 +357,8 @@ class HumanVideoRecorder:
                     raise RuntimeError('Cannot remove sources before all recording views are exported.')
                 shutil.rmtree(directory)
                 for name in names:
-                    (self.pending / f'{name}.concat.txt').unlink()
+                    if self.config.recording_mode != 'demo':
+                        (self.pending / f'{name}.concat.txt').unlink()
                 (self.pending / 'source_metadata.json').unlink()
             record = {'id': self.recording_id, 'status': 'saved', 'started_at': self.started_at,
                 'wall_duration_s': self.ended-self.started, **self.timeline_metadata(), 'initial_snapshot_id': self.initial_snapshot,
@@ -327,7 +368,8 @@ class HumanVideoRecorder:
                 'source_frames_retained': False,
                 'source_retention_policy': 'remove_after_all_selected_videos_export_successfully',
                 'dropped_snapshots': self.dropped_snapshots, 'timing_file': 'samples.jsonl',
-                'frame_policy': 'unique captured snapshots with synchronized timestamps; offline constant-FPS export'}
+                'frame_policy': ('one frame per simulation-time sample' if self.config.recording_mode == 'demo'
+                                 else 'unique captured snapshots with synchronized timestamps; offline constant-FPS export')}
             with self.lock:
                 if self.discard:
                     shutil.rmtree(self.pending)
@@ -343,6 +385,7 @@ class HumanVideoRecorder:
             with self.lock:
                 self.status = 'error' if error else 'idle'
                 self.error, self.recording_id = error, None
+                self.queue_space.notify_all()
 
     def finish(self, *, discard=False):
         with self.lock:
@@ -351,6 +394,7 @@ class HumanVideoRecorder:
             self.discard = discard
             self.ended = time.monotonic()
             self.status = 'finalizing'
+            self.queue_space.notify_all()
             worker = self.worker
             self.finish_event.set()
         worker.join()

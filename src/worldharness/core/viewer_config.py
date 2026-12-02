@@ -65,10 +65,12 @@ class ViewerConfig:
         if self.main_view not in {"head", "wrist", "scene", "head_depth", "wrist_depth", *(c.name for c in cameras)}:
             raise ValueError("Unknown initial human camera view.")
         object.__setattr__(self, "global_views", cameras)
-        if self.recording_mode not in ("constant_fps", "snapshots"):
+        if self.recording_mode not in ("constant_fps", "snapshots", "demo"):
             raise ValueError("Unknown recording mode.")
         if self.recording_layout not in ("groups", "individual"):
             raise ValueError("Unknown recording layout.")
+        if self.recording_mode == "demo" and self.recording_layout != "individual":
+            raise ValueError("Demo recording requires individual camera views.")
         views = tuple("wrist" if name == "working_wrist" else name for name in self.recording_views)
         if views == ("all",):
             views = ()
