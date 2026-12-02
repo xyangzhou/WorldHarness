@@ -149,8 +149,7 @@ def compact_prompt(resident, prompt, *, measurement_decimals=None):
     resident += ('\n\nPublic input definitions:\n' + dumps(definitions)
         + '\nCamera mounting units are metres in robot_base. Camera origin and forward axis '
         'are the translation and third rotation column of camera_to_base. Shared right-arm '
-        'trunk readings are omitted when equal to the top-level readings. Image/depth hashes '
-        'remain in experiment artifacts; snapshot identities identify current measurements.\n'
+        'trunk readings are omitted when equal to the top-level readings. Snapshot identities identify current measurements.\n'
         + instructions)
     prompt = 'Current decision:\n' + dumps(current)
     if measurement_decimals is not None:

@@ -67,7 +67,6 @@ def rgb_function():
 def rgb_tool_result(observation, arguments, *, logger=None, call_id=None):
     """Return public metadata and a lossless image URL from the supplied immutable snapshot."""
     import base64
-    import hashlib
     import io
     from PIL import Image
 
@@ -85,7 +84,7 @@ def rgb_tool_result(observation, arguments, *, logger=None, call_id=None):
             Image.fromarray(pixels).save(buffer, format='PNG')
             png = buffer.getvalue()
             data.update(ok=True, camera=camera, label=ROBOT_CAMERA_LABELS[camera],
-                        shape=list(pixels.shape), transform='identity', png_sha256=hashlib.sha256(png).hexdigest())
+                        shape=list(pixels.shape), transform='identity')
             url = 'data:image/png;base64,' + base64.b64encode(png).decode('ascii')
     if logger:
         logger({'tool': RGB_TOOL, 'arguments': arguments, 'result': data,
@@ -118,6 +117,8 @@ async def rgb_mcp_result(observation, arguments, *, logger=None, call_id=None, c
         return rgb_tool_result(observation, arguments, logger=logger, call_id=call_id)
     result = await client.call(RGB_TOOL, arguments)
     data = result.structured_content
+    if data is not None and 'png_sha256' in data:
+        data = {key: value for key, value in data.items() if key != 'png_sha256'}
     if data is None:
         data = {'ok': False, 'snapshot_id': observation.snapshot_id, 'error': 'Invalid RGB tool arguments.'}
     if data.get('snapshot_id') != observation.snapshot_id or (data.get('ok') and data.get('captured_at') != observation.captured_at):

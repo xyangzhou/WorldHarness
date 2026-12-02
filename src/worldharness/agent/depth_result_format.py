@@ -12,7 +12,7 @@ INSTRUCTION = (
     'no depth rounding or resampling is applied. When metadata_ref is present, omitted sensor metadata '
     '(shape, dtype, unit, frame, source) is inherited from Public input definitions.depth_access.sensors[sensor], '
     'and omitted resampling/invalid_reading from Public input definitions.depth_access. '
-    'Explicit result fields override inherited fields. Snapshot identity, time, coordinates, hashes and '
+    'Explicit result fields override inherited fields. Snapshot identity, time, coordinates and '
     'optical_z_m remain in each result; interpret optical_z_m as optical Z in metres.'
 )
 SENSOR_FIELDS = ('shape', 'dtype', 'unit', 'frame', 'source')

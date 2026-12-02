@@ -6,7 +6,6 @@ clients belong here. Serialization is built from named fields, never debug dicts
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 import json
 from dataclasses import asdict, dataclass, field
@@ -756,8 +755,7 @@ class AgentObservation:
             "observation_config": self.observation_config.to_dict(),
             "camera_geometry": {name: geometry.to_dict() for name, geometry in self.camera_geometry.items()},
             "images": {name: {"shape": list(rgb.shape), "dtype": "uint8",
-                              "transform": "identity",
-                              "sha256": hashlib.sha256(rgb.tobytes()).hexdigest()} if rgb is not None else None
+                              "transform": "identity"} if rgb is not None else None
                        for name, rgb in self.rgb_images().items()},
         }
         if self.initial_overview_status != 'legacy_unavailable':
@@ -796,7 +794,7 @@ class AgentObservation:
 
     @classmethod
     def from_payload(cls, payload: dict) -> AgentObservation:
-        """Fail closed if a transport adds unreviewed fields or modifies pixels."""
+        """Decode public RGB and sensor data from current or archived observations."""
         expected = {"task_text", "snapshot_id", "captured_at", "action_step",
                     "action_boundary", "action_history", "images", "robot_state", "last_action_feedback", "sensors", "perception",
                     "observation_config"}
@@ -809,7 +807,7 @@ class AgentObservation:
             if info is None:
                 images[name] = None
                 continue
-            if (set(info) != {"shape", "dtype", "transform", "sha256", "png_base64"}
+            if (set(info) - {"sha256"} != {"shape", "dtype", "transform", "png_base64"}
                     or info["dtype"] != "uint8" or info["transform"] != "identity"):
                 raise ValueError("Unexpected Agent image metadata/transform.")
             encoded_images[name] = base64.b64decode(info["png_base64"], validate=True)

@@ -191,7 +191,6 @@ async def run_episode(environment: RobotEnvironment, agent: DecisionAgent, outpu
         summary['initialization'] = {
             key: value for key, value in summary['initialization'].items()
             if key != 'candidate_observation_history'}
-        summary['initialization']['candidate_history_file'] = str(output / 'candidate_observation_history.json')
     (output / "run.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     summary['observation_coverage'] = list(resume_summary.get('observation_coverage', [])) if resume_summary else []
     def observation_coverage(value, stage):
@@ -225,17 +224,21 @@ async def run_episode(environment: RobotEnvironment, agent: DecisionAgent, outpu
         candidate_history = (getattr(environment, 'initialization', None) or {}).get('candidate_observation_history')
         if candidate_history is not None:
             from worldharness.agent.candidate_history import decode_history, attach_history_images
-            if getattr(agent, 'image_max_edge', None) is not None:
-                raise ValueError('Candidate event history requires unmodified native image resolution.')
             frames = decode_history(candidate_history, observation)
+            if frames and getattr(agent, 'image_max_edge', None) is not None:
+                raise ValueError('Candidate event history requires unmodified native image resolution.')
             history_file = output / 'candidate_observation_history.json'
-            history_file.write_text(json.dumps(candidate_history, indent=2) + '\n')
+            public_frames = [dict(frame.metadata(), png_base64=wire['png_base64'])
+                             for frame, wire in zip(frames, candidate_history['frames'])]
+            history_file.write_text(json.dumps({"schema": candidate_history["schema"], "frames": public_frames}, indent=2) + '\n')
             restore_candidate_history, history_metadata = attach_history_images(agent, frames)
             environment.initialization.pop('candidate_observation_history', None)
             environment.initialization['candidate_history_file'] = str(history_file)
-            environment.action_context = dict(getattr(environment, 'action_context', None) or {},
-                candidate_history_frames=history_metadata,
-                candidate_history_instruction='The attached chronological head-camera frames show an authored event before this decision. They are historical observations, not current views. No robot action was executed during that event.')
+            if frames:
+                environment.action_context = dict(getattr(environment, 'action_context', None) or {},
+                    candidate_history_frames=history_metadata,
+                    candidate_history_instruction='The attached chronological head-camera frames show an authored event before this decision. They are historical observations, not current views. No robot action was executed during that event.')
+            summary['initialization'] = dict(environment.initialization)
             summary['candidate_history_frames'] = history_metadata
         if observation.initial_overview_status != 'legacy_unavailable':
             overview = observation.require_initial_overview()

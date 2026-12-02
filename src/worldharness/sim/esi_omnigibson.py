@@ -73,6 +73,7 @@ class ESISession:
         require_robot: bool = True,
         robot_config: dict | None = None,
         native_timing: dict | None = None,
+        seed: int = 0,
     ) -> None:
         self.metadata_path = Path(metadata).expanduser().resolve()
         import uuid
@@ -92,6 +93,7 @@ class ESISession:
         self.require_robot = require_robot
         self.embodiment_config = deepcopy(robot_config)
         self.native_timing = deepcopy(native_timing)
+        self.seed = seed
         self.expected_robot_type = "R1"
         self.original_grasp_mode = None
         self.env = self.robot = self.pipeline = self.task_module = None
@@ -137,7 +139,7 @@ class ESISession:
     @property
     def initial_overview_identity(self):
         adapter = getattr(self, 'scene_adapter', None)
-        seed = int(getattr(getattr(adapter, 'task', None), 'seed', 0))
+        seed = int(getattr(getattr(adapter, 'task', None), 'seed', self.seed))
         return {'episode_id': str(getattr(self, 'episode_id', 'reset_' + self.native_reset_id)),
             'reset_id': self.native_reset_id, 'seed': seed}
 

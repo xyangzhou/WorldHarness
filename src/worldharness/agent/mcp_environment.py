@@ -194,8 +194,9 @@ class MCPRobotEnvironment:
         if not observation.action_boundary or observation.task_text != self.task_text:
             raise RuntimeError("Expected this episode's canonical action-boundary observation.")
         if self.initialization is not None:
-            self.initialization['initial_overview_required'] = True
-            self.initialization['initial_overview_status'] = 'available'
+            self.initialization['initial_overview_status'] = observation.initial_overview_status
+            if 'initial_overview' in payload:
+                self.initialization['initial_overview_required'] = payload['initial_overview']['required']
         if self._pending_temporal_boundary is not None:
             previous_snapshot, action_step = self._pending_temporal_boundary
             if observation.snapshot_id <= previous_snapshot or observation.action_step != action_step:

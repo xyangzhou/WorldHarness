@@ -10,6 +10,7 @@ from pathlib import Path
 from worldharness.core.action_compiler import MacroLimits, PrimitiveResolution, action_bounds
 from worldharness.core.agent.depth_inputs import depth_access
 from worldharness.core.agent.image_inputs import image_inputs, RGB_POLICY
+from worldharness.agent.candidate_history import METADATA_KEYS
 from worldharness.agent.wia_history_projection import NEUTRAL_INSTRUCTION
 from worldharness.core.robot_cameras import ROBOT_CAMERA_LABELS
 
@@ -180,12 +181,16 @@ class PromptAssembler:
                 'It is not wall time or a live timer; the world may advance during inference. '
                 'The timer does not report processing completion or task success.')
         if context.get('candidate_history_frames'):
+            context['candidate_history_frames'] = [
+                {key: frame[key] for key in METADATA_KEYS if key in frame}
+                for frame in context['candidate_history_frames']
+            ]
             sensor_data['attached_images_in_order'] = [{
                 'name': f"candidate_history_{frame['index']:02}_agentview_rgb",
                 'label': 'Historical native head camera frame from an authored event before the first decision',
                 'shape': list(sensor.agentview_rgb.shape), 'transform': 'identity',
                 'snapshot_id': frame['snapshot_id'], 'captured_at': frame['captured_at'],
-                'simulation_time_s': frame['simulation_time_s'], 'sha256': frame['sha256']
+                'simulation_time_s': frame['simulation_time_s']
             } for frame in context['candidate_history_frames']] + sensor_data['attached_images_in_order']
         capabilities = {"available_actions": list(request.available_actions), "action_mode": request.action_mode,
                         "action_context": context}

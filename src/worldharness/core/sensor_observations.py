@@ -6,7 +6,6 @@ Arrays use explicit units, frames and provenance, never simulator object IDs.
 from __future__ import annotations
 
 import base64
-import hashlib
 import io
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -32,8 +31,7 @@ def freeze_numeric(value, *, finite=True):
 
 def array_metadata(array, *, unit, frame, source):
     return {"shape": list(array.shape), "dtype": "float32", "unit": unit,
-            "frame": frame, "source": source,
-            "sha256": hashlib.sha256(array.tobytes()).hexdigest()}
+            "frame": frame, "source": source}
 
 
 def encode_array(array, metadata):
@@ -43,7 +41,7 @@ def encode_array(array, metadata):
 
 
 def decode_array(payload, *, unit, frame, source):
-    if (set(payload) != {"shape", "dtype", "unit", "frame", "source", "sha256", "npy_base64"}
+    if (set(payload) - {"sha256"} != {"shape", "dtype", "unit", "frame", "source", "npy_base64"}
             or payload["dtype"] != "float32" or payload["unit"] != unit
             or payload["frame"] != frame or payload["source"] != source):
         raise ValueError("Unexpected sensor provenance/metadata.")

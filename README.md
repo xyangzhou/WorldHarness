@@ -67,6 +67,8 @@ For a task of your own, start an R1 endpoint with an ESI scene record. Keep this
 worldharness scene --source /path/to/esi-question.json --instruction "Inspect the room." --gpu 0 --port 8615
 ```
 
+The scene command uses the installed WorldLeague ESI helpers when a local ESI checkout is absent. To use a specific ESI checkout, set `WORLDHARNESS_ESI_ROOT` to its root directory.
+
 Save the public episode description as `public-task.json`. Its `instruction` must match the scene command. This example allows four decisions and omits terminal questions.
 
 ```json

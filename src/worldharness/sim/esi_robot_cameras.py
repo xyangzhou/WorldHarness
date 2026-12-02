@@ -12,7 +12,7 @@ from worldharness.sim.esi_debug_cameras import camera_orientation
 from worldharness.sim.esi_omnigibson import _array
 
 
-def rebind_render_product(session, sensor, *, previous_resolution=None):
+def rebind_render_product(session, sensor):
     """Attach fresh annotators without destroying a live Hydra texture.
 
     Destroy/recreate through the installed width setter leaves stale Fabric
@@ -24,7 +24,6 @@ def rebind_render_product(session, sensor, *, previous_resolution=None):
     old = sensor._render_product
     enabled = {sensor.modalities} if isinstance(sensor.modalities, str) else sensor.modalities
     modalities = tuple(dict.fromkeys([*sensor._annotators, *enabled]))
-    detach_errors = []
     for annotator in sensor._annotators.values():
         if annotator is None:
             continue
@@ -36,22 +35,13 @@ def rebind_render_product(session, sensor, *, previous_resolution=None):
                 raise
             # Source cloth stop/play can already have invalidated this graph.
             # A replacement gets fresh nodes; do not reuse or destroy the stale
-            # handles, and retain the exact native error in private evidence.
-            detach_errors.append(str(error))
+            # handles.
     retired.append((old, sensor._annotators))
     session._retired_camera_products = retired
     sensor._render_product = rep.create.render_product(sensor.prim_path,
         (sensor.image_width, sensor.image_height), name='CoreCamera_' + uuid.uuid4().hex, force_new=True)
     sensor._annotators = {}
     sensor.initialize_sensors(names=modalities)
-    evidence = getattr(session, 'camera_render_product_rebindings', [])
-    evidence.append({'sensor': sensor.name, 'old_product': old.path,
-        'new_product': sensor._render_product.path, 'stale_detach_errors': detach_errors,
-        'camera_prim_unchanged': True,
-        'resolution_unchanged': previous_resolution is None or list(previous_resolution) == [sensor.image_width, sensor.image_height],
-        'old_resolution_px': list(previous_resolution) if previous_resolution is not None else [sensor.image_width, sensor.image_height],
-        'new_resolution_px': [sensor.image_width, sensor.image_height]})
-    session.camera_render_product_rebindings = evidence
 
 
 def _enabled_image_channels(sensor):
@@ -105,44 +95,15 @@ def _full_channel_readiness(sensor, *, native):
         'ready': all(value['ready'] for value in channels.values())}
 
 
-def _camera_invariants(sensor):
-    optics = {}
-    for name in ('focal_length', 'horizontal_aperture', 'clipping_range'):
-        value = getattr(sensor, name, None)
-        if value is not None:
-            optics[name] = _array(value).tolist()
-    getter = getattr(sensor, 'get_attribute', None)
-    if callable(getter):
-        value = getter('verticalAperture')
-        if value is not None:
-            optics['vertical_aperture'] = _array(value).tolist()
-    # CameraProjection/intrinsic_matrix depend on a live camera_params stream.
-    # Preserve the physical calibration fields instead of reading stale params.
-    return {'prim_path': sensor.prim_path, 'pose': [_array(value).copy() for value in sensor.get_position_orientation()],
-        'resolution': [sensor.image_width, sensor.image_height],
-        'modalities': sorted({sensor.modalities} if isinstance(sensor.modalities, str) else sensor.modalities),
-        'optics': optics}
-
-
-def _invariants_preserved(before, after, *, allow_resize=False):
-    return (before['prim_path'] == after['prim_path'] and before['modalities'] == after['modalities'] and
-        before['optics'] == after['optics'] and (allow_resize or before['resolution'] == after['resolution']) and
-        all(np.allclose(a, b, atol=1e-6, rtol=0) for a, b in zip(before['pose'], after['pose'])))
-
-
 def _resize_camera(session, sensor, dimensions):
     dimensions = list(dimensions)
-    before_size = [sensor.image_width, sensor.image_height]
-    if before_size == dimensions:
+    if [sensor.image_width, sensor.image_height] == dimensions:
         return
     viewport = getattr(sensor, '_viewport', None)
     product = getattr(sensor, '_render_product', None)
     if viewport is not None and product is not None:
-        before = _camera_invariants(sensor)
         viewport.viewport_api.set_texture_resolution(tuple(dimensions))
-        rebind_render_product(session, sensor, previous_resolution=before_size)
-        if not _invariants_preserved(before, _camera_invariants(sensor), allow_resize=True):
-            raise RuntimeError('Native camera resize changed its prim, pose, optics or modalities.')
+        rebind_render_product(session, sensor)
     else:
         # Fakes without native products do not expose the destructive OG setters.
         if sensor.image_width != dimensions[0]:
@@ -157,58 +118,26 @@ def recover_empty_render_products(session, registry):
     A valid RGB buffer does not hide an empty segmentation channel. Shapes are
     readiness evidence only and never certify object recognition or semantics.
     """
-    repairs, readiness = [], []
-    session.camera_render_recovery = repairs
-    session.camera_channel_readiness = readiness
+    repaired = False
     for name in registry.values():
         sensor = session.robot.sensors[name]
-        status = {'sensor': name}
-        readiness.append(status)
-        try:
-            raw = _raw_channel_readiness(session, sensor)
-            status['raw_before'] = raw
-            native = raw is not None
-            full = _full_channel_readiness(sensor, native=native) if raw is None or raw['ready'] else None
-            status['full_before'] = full
-            if (raw is None or raw['ready']) and full['ready']:
-                status['ready'] = True
-                continue
-            before = _camera_invariants(sensor)
-            failed = raw if raw is not None and not raw['ready'] else full
-            repair = {'sensor': name, 'resolution': before['resolution'],
-                'reason': 'native_image_channels_unavailable_after_source_lifecycle',
-                'failed_channels': [key for key, value in failed['channels'].items() if not value['ready']],
-                'channels_before': failed['channels']}
-            repairs.append(repair)
-            rebind_render_product(session, sensor)
-            for _ in range(9):
-                session.pipeline.og.sim.render()
-            after = _camera_invariants(sensor)
-            if not _invariants_preserved(before, after):
-                raise RuntimeError('Render-product recovery changed camera prim, pose, optics, size or modalities.')
-            raw_after = _raw_channel_readiness(session, sensor)
-            status['raw_after'] = raw_after
-            repair['channels_after'] = raw_after['channels'] if raw_after is not None else None
-            if raw_after is not None and not raw_after['ready']:
-                repair['all_enabled_channels_ready'] = False
-                raise RuntimeError('Native camera channels remain unavailable after bounded render warmup: ' +
-                    name + ' ' + json.dumps(raw_after['channels']))
-            full_after = _full_channel_readiness(sensor, native=native)
-            status['full_after'] = full_after
-            repair['full_observation_channels_after'] = full_after['channels']
-            repair['rgb_restored'] = full_after['channels']['rgb']['ready']
-            repair['all_enabled_channels_ready'] = full_after['ready']
-            status['ready'] = full_after['ready']
-            if not full_after['ready']:
-                raise RuntimeError('Native full camera observation remains unavailable after bounded recovery: ' +
-                    name + ' ' + json.dumps(full_after['channels']))
-        except Exception as error:
-            # Retain context and propagate the original failure; arbitrary native
-            # exceptions are not interpreted as empty buffers or silently retried.
-            status.update(ready=False, error=f'{type(error).__name__}: {error}')
-            raise
-    if repairs:
-        print('[camera-render-recovery] ' + json.dumps(repairs), flush=True)
+        raw = _raw_channel_readiness(session, sensor)
+        native = raw is not None
+        if (raw is None or raw['ready']) and _full_channel_readiness(sensor, native=native)['ready']:
+            continue
+        rebind_render_product(session, sensor)
+        repaired = True
+        for _ in range(9):
+            session.pipeline.og.sim.render()
+        raw = _raw_channel_readiness(session, sensor)
+        if raw is not None and not raw['ready']:
+            raise RuntimeError('Native camera channels remain unavailable after bounded render warmup: ' +
+                               name + ' ' + json.dumps(raw['channels']))
+        full = _full_channel_readiness(sensor, native=native)
+        if not full['ready']:
+            raise RuntimeError('Native full camera observation remains unavailable after bounded recovery: ' +
+                               name + ' ' + json.dumps(full['channels']))
+    if repaired:
         session.invalidate_camera_cache()
 
 

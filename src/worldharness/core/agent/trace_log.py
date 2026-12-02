@@ -27,7 +27,7 @@ def compact_json(value):
         result = {}
         for key, item in value.items():
             lower = key.lower()
-            if lower in PRIVATE_FIELDS:
+            if lower in PRIVATE_FIELDS or lower in ("sha256", "png_sha256"):
                 continue
             if lower in SECRET_FIELDS:
                 result[key] = "[redacted]"

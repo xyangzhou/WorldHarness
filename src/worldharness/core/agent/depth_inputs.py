@@ -82,7 +82,7 @@ class DepthSnapshot:
             array = np.load(path, allow_pickle=False)
             unit, frame, source = SENSOR_SPECS[name]
             expected = array_metadata(array, unit=unit, frame=frame, source=source)
-            if array.dtype != np.float32 or expected != {key: value for key, value in info.items() if key != "path"}:
+            if array.dtype != np.float32 or expected != {key: value for key, value in info.items() if key not in ("path", "sha256")}:
                 raise ValueError("Depth values do not match snapshot metadata.")
             sensors[name] = array
         return cls(snapshot_id=metadata["snapshot_id"], captured_at=metadata["captured_at"], sensors=sensors)

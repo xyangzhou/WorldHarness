@@ -30,9 +30,10 @@ SCHEMA = "wia_candidate_observation_history_v1"
 MAX_FRAMES = 24
 MAX_IMAGE_SIDE = 2048  # Existing SceneRuntime camera_size upper bound.
 MAX_PNG_BYTES = 16 * 1024 * 1024
-PAYLOAD_KEYS = frozenset({"schema", "authored_intervention", "robot_actions", "model_calls", "frames"})
-FRAME_KEYS = frozenset({"index", "snapshot_id", "captured_at", "simulation_time_s", "camera", "png_base64", "sha256"})
-METADATA_KEYS = ("index", "snapshot_id", "captured_at", "simulation_time_s", "camera", "sha256")
+PAYLOAD_KEYS = frozenset({"schema", "frames"})
+LEGACY_RECEIPT_KEYS = ("authored_intervention", "robot_actions", "model_calls")
+FRAME_KEYS = frozenset({"index", "snapshot_id", "captured_at", "simulation_time_s", "camera", "png_base64"})
+METADATA_KEYS = ("index", "snapshot_id", "captured_at", "simulation_time_s", "camera")
 _ATTACHMENT = "_wia_candidate_history_attachment"
 _MISSING = object()
 
@@ -46,7 +47,6 @@ class HistoryFrame:
     captured_at: str
     simulation_time_s: float
     camera: str
-    sha256: str
     png_bytes: bytes = field(repr=False)
     pixels: np.ndarray = field(repr=False)
 
@@ -54,8 +54,8 @@ class HistoryFrame:
         return {key: getattr(self, key) for key in METADATA_KEYS}
 
 
-def _exact_keys(value, allowed, label):
-    if not isinstance(value, Mapping) or set(value) != allowed:
+def _exact_keys(value, allowed, label, optional=()):
+    if not isinstance(value, Mapping) or set(value).difference(optional) != allowed:
         raise ValueError(f"{label} must contain exactly the public schema keys.")
 
 
@@ -136,11 +136,9 @@ def decode_history(payload, current_observation):
     """
     if payload is None:
         return ()
-    _exact_keys(payload, PAYLOAD_KEYS, "Candidate history")
-    if (payload["schema"] != SCHEMA or payload["authored_intervention"] is not True
-            or type(payload["robot_actions"]) is not int or payload["robot_actions"] != 0
-            or type(payload["model_calls"]) is not int or payload["model_calls"] != 0):
-        raise ValueError("Candidate history must declare the public authored zero-action, zero-model-call intervention.")
+    _exact_keys(payload, PAYLOAD_KEYS, "Candidate history", optional=LEGACY_RECEIPT_KEYS)
+    if payload["schema"] != SCHEMA:
+        raise ValueError("Unexpected authored-history schema.")
     frames = payload["frames"]
     if not isinstance(frames, list) or len(frames) > MAX_FRAMES:
         raise ValueError("Candidate history frames must be a list with at most 24 images.")
@@ -152,7 +150,7 @@ def decode_history(payload, current_observation):
     expected_shape = _native_shape(current_observation)
     decoded, previous_id, previous_time = [], 0, -math.inf
     for expected_index, frame in enumerate(frames):
-        _exact_keys(frame, FRAME_KEYS, "History frame")
+        _exact_keys(frame, FRAME_KEYS, "History frame", optional=("sha256",))
         index, snapshot = frame["index"], frame["snapshot_id"]
         if type(index) is not int or index != expected_index:
             raise ValueError("History indices must be contiguous and increase from zero.")
@@ -165,7 +163,7 @@ def decode_history(payload, current_observation):
             raise ValueError("Candidate history permits the native head camera only.")
         captured_at = _capture_stamp(frame["captured_at"])
         raw, pixels = _decode_png(frame["png_base64"], expected_shape)
-        decoded.append(HistoryFrame(index, snapshot, captured_at, now, "agentview_rgb", frame["sha256"], raw, pixels))
+        decoded.append(HistoryFrame(index, snapshot, captured_at, now, "agentview_rgb", raw, pixels))
         previous_id, previous_time = snapshot, now
     return tuple(decoded)
 

@@ -85,7 +85,8 @@ def serve_scene(source, instruction, gpu, port, seed, recording_mode=None, recor
                                     "--format=csv,noheader"], text=True).strip()
     os.environ.update(CUDA_VISIBLE_DEVICES=uuid, CUDA_DEVICE_ORDER="PCI_BUS_ID", OMNIGIBSON_GPU_ID="0")
     os.environ.setdefault("OMNIGIBSON_HEADLESS", "1")
-    os.environ.setdefault("OMNIGIBSON_APPDATA_PATH", tempfile.mkdtemp(prefix="worldharness-kit-"))
+    if not os.environ.get("OMNIGIBSON_APPDATA_PATH"):
+        os.environ["OMNIGIBSON_APPDATA_PATH"] = tempfile.mkdtemp(prefix="worldharness-kit-")
     os.environ.setdefault("VK_ICD_FILENAMES", str(CONFIG_ROOT / "esi_vulkan_egl.json"))
     install_gpu_selection({"renderer_index": gpu, "uuid": uuid})
     from omnigibson import simulator
@@ -93,7 +94,7 @@ def serve_scene(source, instruction, gpu, port, seed, recording_mode=None, recor
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    session = ESISession(source, grasp_mode=GripperControlConfig.load(CONFIG_ROOT / "esi_gripper.json").grasp_mode)
+    session = ESISession(source, seed=seed, grasp_mode=GripperControlConfig.load(CONFIG_ROOT / "esi_gripper.json").grasp_mode)
     session.public_task_text = instruction
     session.standby_until_agent = True
     session.agent_observation_config = ObservationConfig.load(CONFIG_ROOT / "esi_agent_observation.json")
