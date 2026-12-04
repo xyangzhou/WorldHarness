@@ -69,8 +69,6 @@ class ViewerConfig:
             raise ValueError("Unknown recording mode.")
         if self.recording_layout not in ("groups", "individual"):
             raise ValueError("Unknown recording layout.")
-        if self.recording_mode == "demo" and self.recording_layout != "individual":
-            raise ValueError("Demo recording requires individual camera views.")
         views = tuple("wrist" if name == "working_wrist" else name for name in self.recording_views)
         if views == ("all",):
             views = ()

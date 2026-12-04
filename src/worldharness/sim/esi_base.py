@@ -1,6 +1,6 @@
 """R1 base macros using the existing ESI position controllers and pose readback.
 
-In the base frame, +X is forward, +Y is left, and
+Runtime experiment (research_log.md): base +X is forward, +Y is left, and
 positive yaw is counterclockwise viewed from above. Directions use the base
 orientation at macro start; a fixed world target is then followed to completion.
 OmniGibson imports remain in ESISession. Every simulator call belongs to main.
